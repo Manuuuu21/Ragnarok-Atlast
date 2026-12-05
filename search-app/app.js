@@ -100,6 +100,12 @@
   const clean = value => String(value ?? '').replace(/\^[0-9a-f]{6}/gi, '').replace(/<[^>]*>/g, '');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const normalize = value => clean(value).toLocaleLowerCase().replace(/[_\s]+/g, ' ').trim();
+  const exactNpcKey = value => clean(value).toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+  const npcSearchQuery = record => {
+    const script = clean(record.scriptName || record.name).trim();
+    const location = clean(record.location || '').trim();
+    return location ? `${script} ${location}` : script;
+  };
   const kindLabel = (kind, plural = false) => kind === 'npc' ? (plural ? 'NPCs' : 'NPC') : `${kind}${plural ? 's' : ''}`;
   const npcSpriteIdNumber = record => record.spriteId != null && Number.isFinite(Number(record.spriteId)) ? Number(record.spriteId) : (typeof record.npcid === 'number' && Number.isFinite(record.npcid) ? record.npcid : null);
   const npcFacingLabel = value => {
@@ -109,6 +115,29 @@
   const npcTypeLabel = type => ({ script: 'Script', duplicate: 'Duplicate', shop: 'Shop', cashshop: 'Cash Shop', itemshop: 'Item Shop', pointshop: 'Point Shop', marketshop: 'Market Shop', barter: 'Barter' }[String(type || '').toLowerCase()] || type || 'NPC');
   const safeDomId = value => String(value).replace(/[^a-zA-Z0-9_-]+/g, '-');
   const placeholder = '<span class="missing-art"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg><span>Image unavailable</span></span>';
+  const copyIcon = '<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="copied-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>';
+  const copyTimers = new WeakMap();
+  async function copyText(text, restoreFocus) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch { /* Fall back to execCommand when clipboard API is unavailable or blocked. */ }
+    }
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.setAttribute('readonly', '');
+    input.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    document.body.append(input);
+    input.focus({ preventScroll: true });
+    input.select();
+    input.setSelectionRange(0, text.length);
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+    input.remove();
+    if (restoreFocus && document.activeElement !== restoreFocus) restoreFocus.focus({ preventScroll: true });
+    return copied;
+  }
   const resolvedImages = new Map();
   const transparentSprites = new Map();
   document.addEventListener('load', event => {
@@ -204,8 +233,35 @@
                 return [record.id, spriteId != null ? String(spriteId) : ''];
               }))
             : undefined;
+          let npcIndexes;
+          if (kind === 'npc') {
+            const addIndexed = (map, key, record) => {
+              if (!key) return;
+              const list = map.get(key);
+              if (list) list.push(record);
+              else map.set(key, [record]);
+            };
+            const exactByScriptLocation = new Map();
+            const exactByNameLocation = new Map();
+            const exactByScriptTag = new Map();
+            const locationKeys = new Map();
+            for (const record of records) {
+              const script = clean(record.scriptName || record.name).trim();
+              const name = clean(record.name).trim();
+              const location = clean(record.location || '').trim();
+              if (location) {
+                addIndexed(exactByScriptLocation, exactNpcKey(`${script} ${location}`), record);
+                if (name) addIndexed(exactByNameLocation, exactNpcKey(`${name} ${location}`), record);
+              }
+              if (script.includes('#') || script.includes('::')) {
+                addIndexed(exactByScriptTag, exactNpcKey(script), record);
+              }
+              locationKeys.set(record.id, normalize(location));
+            }
+            npcIndexes = { exactByScriptLocation, exactByNameLocation, exactByScriptTag, locationKeys };
+          }
           const byAegis = new Map(records.filter(record => record.aegisName).map(record => [record.aegisName, record]));
-          databases[kind] = { data, records, searchKeys, byAegis, ...(spriteIds ? { spriteIds } : {}) };
+          databases[kind] = { data, records, searchKeys, byAegis, ...(spriteIds ? { spriteIds } : {}), ...(npcIndexes || {}) };
           if (kind === 'monster') {
             const droppedBy = new Map();
             for (const monster of records) {
@@ -272,12 +328,12 @@
     $('#search').placeholder = kind === 'map'
       ? 'Search maps by name, e.g. prt_maze03…'
       : kind === 'npc'
-      ? 'Search NPCs by name, script name, sprite ID, or sprite name…'
+      ? 'Search NPCs by name, script name, map, sprite ID, or sprite name…'
       : `Search ${kindLabel(kind, true)} by name or ID…`;
     $('#search-form label[for="search"]').textContent = kind === 'map'
       ? 'Search by map name'
       : kind === 'npc'
-      ? 'Search by NPC name, script name, sprite ID, or sprite name'
+      ? 'Search by NPC name, script name, map, sprite ID, or sprite name'
       : 'Search by name, ID, or Aegis name';
     $('#category').hidden = $('#category-label').hidden = kind === 'map';
     $('#sort option[value="id"]').textContent = kind === 'map' ? 'Map: A–Z' : kind === 'npc' ? 'Sprite ID: low to high' : 'ID: low to high';
@@ -324,8 +380,14 @@
     if (!databases[state.kind] || (state.kind !== 'npc' && (!databases.item || !databases.monster?.droppedBy))) return;
     const db = databases[state.kind];
     const words = normalize(state.query).split(' ').filter(Boolean);
+    const npcExactQuery = state.kind === 'npc' && state.query ? exactNpcKey(state.query) : '';
+    const exactNpcMatches = npcExactQuery
+      ? (db.exactByScriptLocation.get(npcExactQuery)
+        || db.exactByNameLocation.get(npcExactQuery)
+        || ((state.query.includes('#') || state.query.includes('::')) ? db.exactByScriptTag.get(npcExactQuery) : null))
+      : null;
     // Numeric queries match ID prefixes as you type. Names accept multiple words and Aegis underscores.
-    matches = db.records.filter(record => {
+    matches = (exactNpcMatches || db.records).filter(record => {
       const matchesCategory = !state.category || (state.kind === 'monster' && state.category === 'MVP'
         ? record.server?.Modes?.Mvp === true
         : state.kind === 'item' && costumeLocations.has(state.category)
@@ -338,12 +400,13 @@
         ? record.server?.Type === 'Armor' && headgearLocations.get(state.category).some(slot => record.server?.Locations?.[slot] === true)
         : category(record) === state.category);
       if (!matchesCategory) return false;
-      if (!state.query) return true;
+      if (!state.query || exactNpcMatches) return true;
       if (state.kind === 'npc') {
         const textKey = db.searchKeys.get(record.id) || '';
+        const locationKey = db.locationKeys.get(record.id) || '';
         const spriteId = db.spriteIds.get(record.id) || '';
         if (/^\d+$/.test(state.query)) return (spriteId && spriteId.startsWith(state.query)) || textKey.includes(state.query);
-        return words.every(word => textKey.includes(word) || (/^\d+$/.test(word) && spriteId.startsWith(word)));
+        return words.every(word => textKey.includes(word) || locationKey.includes(word) || (/^\d+$/.test(word) && spriteId.startsWith(word)));
       }
       return state.kind !== 'map' && /^\d+$/.test(state.query) ? String(record.id).startsWith(state.query) : words.every(word => db.searchKeys.get(record.id).includes(word));
     });
@@ -508,7 +571,7 @@
       ['Sprite name', spriteNameDisplay || 'Not mapped', Boolean(spriteNameDisplay)]
     ];
     const detailsGrid = `<dl class="stats">${detailItems.map(([label, value, isCode]) => `<div class="stat"><dt>${escape(label)}</dt><dd>${isCode ? `<code>${escape(value)}</code>` : `<span class="unavailable">${escape(value)}</span>`}</dd></div>`).join('')}</dl>`;
-    return `<article class="result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 class="npc-name" id="${escape(headingId)}">${escape(clean(record.name))}</h3>${record.scriptName ? `<div class="aegis-name">${escape(record.scriptName)}</div>` : ''}<span class="id">${escape(idLabel)}</span></div><span class="badge">${escape(npcTypeLabel(record.type))}</span></header><div class="result-body"><figure class="collection"><figcaption>NPC sprite</figcaption><div class="collection-image">${art(record, 'npc', true)}</div></figure><div class="description"><p class="description-label">NPC OVERVIEW</p>${overviewHtml}<div class="other-details"><section class="details-box" aria-label="Other details for ${escape(clean(record.name))}"><h4>Other details</h4>${detailsGrid}${warpCmd ? `<div class="detail-notes"><p><strong>Warp command:</strong> <code class="npc-code">${escape(warpCmd)}</code></p></div>` : ''}<p class="source-note source-reference">Source: ${escape((record.sources || []).join(', ') || 'Local database')}</p></section></div></div></div></div></article>`;
+    return `<article class="result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 class="npc-name" id="${escape(headingId)}">${escape(clean(record.name))}</h3>${record.scriptName ? `<div class="aegis-name">${escape(record.scriptName)}</div>` : ''}<span class="id">${escape(idLabel)}</span></div><span class="badge">${escape(npcTypeLabel(record.type))}</span></header><div class="result-body"><figure class="collection"><figcaption>NPC sprite</figcaption><div class="collection-image">${art(record, 'npc', true)}</div></figure><div class="description"><p class="description-label">NPC OVERVIEW</p>${overviewHtml}<div class="other-details"><section class="details-box" aria-label="Other details for ${escape(clean(record.name))}"><h4>Other details</h4>${detailsGrid}${warpCmd ? `<div class="detail-notes"><p class="npc-warp-row"><strong>Warp command:</strong><span class="npc-warp-command"><code class="npc-code">${escape(warpCmd)}</code><button type="button" class="copy-warp-button" data-copy-text="${escape(warpCmd)}" aria-label="Copy warp command ${escape(warpCmd)}" title="Copy warp command">${copyIcon}</button></span><span class="copy-warp-feedback" role="status" aria-live="polite"></span></p></div>` : ''}<p class="source-note source-reference">Source: ${escape((record.sources || []).join(', ') || 'Local database')}</p></section></div></div></div></div></article>`;
   }
   function detailedResult(record) {
     if (state.kind === 'map') return mapResult(record);
@@ -636,6 +699,27 @@
     if (event.target.reportValidity()) goToPage(event.target.elements.page.valueAsNumber);
   };
   $('#results').onclick=async event=>{
+    const copyButton = event.target.closest('[data-copy-text]');
+    if (copyButton) {
+      const copied = await copyText(copyButton.dataset.copyText, copyButton);
+      const feedback = copyButton.closest('.npc-warp-row')?.querySelector('.copy-warp-feedback');
+      clearTimeout(copyTimers.get(copyButton));
+      copyButton.classList.toggle('is-copied', copied);
+      copyButton.title = copied ? 'Copied!' : 'Copy failed';
+      if (feedback) {
+        feedback.textContent = copied ? 'Copied' : 'Copy failed';
+        feedback.classList.toggle('is-error', !copied);
+      }
+      copyTimers.set(copyButton, setTimeout(() => {
+        copyButton.classList.remove('is-copied');
+        copyButton.title = 'Copy warp command';
+        if (feedback) {
+          feedback.textContent = '';
+          feedback.classList.remove('is-error');
+        }
+      }, 1600));
+      return;
+    }
     const mapLink = event.target.closest('[data-map-name]');
     if (mapLink) {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -668,7 +752,7 @@
     try {
       const db=await loadDatabase(kind);
       const record=kind === 'npc' ? db.data[button.dataset.npcId] : kind === 'monster' ? db.data[button.dataset.monsterId] : db.byAegis.get(button.dataset.aegis);
-      if(record) {$('#search').value=kind === 'npc' ? (record.scriptName || record.name) : String(record.id);await activate(kind);$('.tabs').scrollIntoView({block:'start'});$('#search').focus({preventScroll:true});}
+      if(record) {$('#search').value=kind === 'npc' ? npcSearchQuery(record) : String(record.id);await activate(kind);$('.tabs').scrollIntoView({block:'start'});$('#search').focus({preventScroll:true});}
       else button.textContent=`${kind === 'npc' ? 'NPC' : kind === 'monster' ? 'Monster' : 'Item'} not found in this database`;
     } catch {button.textContent=`Could not load ${kindLabel(kind)}. Try again.`;} finally {button.disabled=false;}
   };
