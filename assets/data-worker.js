@@ -1,5 +1,5 @@
-import { parseDatabase, buildTables, isCardIllustrationTable } from './data-core.js?v=upload-checklist-1';
-import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=upload-checklist-2';
+import { parseDatabase, buildTables, isCardIllustrationTable } from './data-core.js?v=npc-1';
+import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=npc-1';
 import { isMapBitmap, parseMapBitmap } from './map-data.js?v=maps-4';
 import { decodeSource } from './text-decoder.js';
 self.onmessage = async ({data}) => {

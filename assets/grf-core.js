@@ -2,7 +2,7 @@ import { decodeFull, decodeHeader } from './vendor/grf-des.js';
 import { decodeArchiveKeys, decodeProtectedEntry } from './grf-protected.js';
 
 const HEADER_SIZE = 46;
-export const OUTPUT_FOLDERS = ['cardbmp', 'collection', 'item', 'map', 'monster', 'sprite'];
+export const OUTPUT_FOLDERS = ['cardbmp', 'collection', 'item', 'map', 'monster', 'npc', 'sprite'];
 export const GRF_LIMITS = { table: 128 * 1024 * 1024, asset: 64 * 1024 * 1024, entries: 1000000 };
 
 async function read(file, offset, length) {
@@ -60,6 +60,9 @@ export function grfCategory(path) {
   }
   if (lower[1] === 'sprite' && ['¸ó½ºÅÍ'.toLowerCase(), '몬스터'].includes(lower[2]) && parts.length > 3 && /\.(act|spr)$/i.test(path)) {
     return { kind: 'sprite', folder: 'monster' };
+  }
+  if (lower[1] === 'sprite' && lower[2] === 'npc' && parts.length > 3 && /\.(act|spr)$/i.test(path)) {
+    return { kind: 'sprite', folder: 'npc' };
   }
   return null;
 }
@@ -137,7 +140,7 @@ export function planGrfExport(archive) {
       if (reserve(entry.output, entry.path)) { textures.push(entry); counts[entry.folder]++; }
     } else if (entry.kind === 'sprite') {
       const match = entry.path.match(/^(.*)\.(act|spr)$/i), key = match[1].normalize('NFC').toLowerCase(), ext = match[2].toLowerCase();
-      if (!groups.has(key)) groups.set(key, { path: match[1], name: match[1].split('/').pop() });
+      if (!groups.has(key)) groups.set(key, { path: match[1], name: match[1].split('/').pop(), folder: entry.folder });
       const pair = groups.get(key);
       if (pair[ext]) pair.duplicate = true;
       pair[ext] = entry;
@@ -147,7 +150,7 @@ export function planGrfExport(archive) {
   for (const pair of groups.values()) {
     if (pair.duplicate) problems.push(`${pair.path}: duplicate ACT/SPR entries; skipped.`);
     else if (!pair.act || !pair.spr) problems.push(`${pair.path}: missing .${pair.act ? 'spr' : 'act'}; skipped.`);
-    else if (reserve(`monster/${pair.name}.gif`, pair.path)) { pairs.push({ ...pair, output: `monster/${pair.name}.gif` }); counts.monster++; }
+    else if (reserve(`${pair.folder}/${pair.name}.gif`, pair.path)) { pairs.push({ ...pair, output: `${pair.folder}/${pair.name}.gif` }); counts[pair.folder]++; }
   }
   return { textures, pairs, problems, counts, total: textures.length + pairs.length };
 }

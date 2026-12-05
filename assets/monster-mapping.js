@@ -39,7 +39,38 @@ export function resolveMonsterMappings(files, warnings) {
     if (resolved.has(id)) warnings.push(`${file.name}: sprite for client ID ${id} overrides an earlier mapping.`);
     resolved.set(id, { spriteName, sources: [...(identity ? [identity.source] : []),file.name] });
   }
-  if (identities.size && !names.length) warnings.push('npcidentity supplies client IDs, not sprite filenames. Add jobname.lub to resolve monster artwork.');
+  if (identities.size && !names.length) warnings.push('npcidentity supplies client IDs, not sprite filenames. Add jobname.lub to resolve monster and NPC artwork.');
   if (unresolved.size) warnings.push(`${unresolved.size} jobname keys have no NPC identity: ${[...unresolved].slice(0,10).join(', ')}. Add the matching npcidentity.lub.`);
   return resolved;
+}
+
+export function resolveNpcMappings(files) {
+  const identities = new Map(), byId = new Map(), byConstant = new Map();
+  for (const file of files) {
+    if (file.kind === 'npcIdentity') for (const [key, id] of Object.entries(file.entries)) {
+      identities.set(key, { id, source: file.name });
+      const constantKey = key.replace(/^JT_/i, '').toUpperCase();
+      byConstant.set(constantKey, { id, spriteName: byConstant.get(constantKey)?.spriteName, sources: [file.name] });
+    }
+  }
+  for (const file of files) {
+    if (file.kind !== 'jobNames') continue;
+    for (const [key, spriteName] of Object.entries(file.entries)) {
+      const identity = identities.get(key);
+      const id = /^\d+$/.test(key) ? Number(key) : identity?.id;
+      const sources = [...(identity ? [identity.source] : []), file.name];
+      if (Number.isSafeInteger(id) && id >= 0) byId.set(id, { spriteName, sources });
+      if (/^JT_/i.test(key)) {
+        const constantKey = key.replace(/^JT_/i, '').toUpperCase();
+        byConstant.set(constantKey, { id: Number.isSafeInteger(id) && id >= 0 ? id : undefined, spriteName, sources });
+      }
+    }
+  }
+  for (const [constantKey, entry] of byConstant) {
+    if (!entry.spriteName && entry.id !== undefined && byId.has(entry.id)) {
+      const mapped = byId.get(entry.id);
+      byConstant.set(constantKey, { id: entry.id, spriteName: mapped.spriteName, sources: [...new Set([...entry.sources, ...mapped.sources])] });
+    }
+  }
+  return { byId, byConstant };
 }

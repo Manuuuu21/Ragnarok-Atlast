@@ -1,8 +1,8 @@
-import { javascriptTable, isCardIllustrationTable } from './data-core.js?v=upload-checklist-1';
-import { saveTables } from './save-tables.js?v=auto-save-1';
+import { javascriptTable, isCardIllustrationTable } from './data-core.js?v=npc-1';
+import { saveTables } from './save-tables.js?v=npc-1';
 import { isDirectSaveEnabled } from './settings.js?v=direct-save-1';
-import { acceptsSourceFile } from './monster-spawns.js?v=upload-checklist-1';
-import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=upload-checklist-2';
+import { acceptsSourceFile, isNpcScriptFile } from './monster-spawns.js?v=npc-1';
+import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=npc-1';
 import { isMapNameTable, isMapBitmap } from './map-data.js?v=maps-4';
 import { download } from './shared.js';
 import { textEncodings } from './text-decoder.js';
@@ -19,14 +19,15 @@ const uploadStatus = document.querySelector('#source-upload-status');
 const exports = [
   { table:'itemDATA', file:'item-data.js', button:'#export-items', count:'#item-count' },
   { table:'monsterDATA', file:'monster-data.js', button:'#export-monsters', count:'#monster-count' },
-  { table:'mapDATA', file:'map-data.js', button:'#export-maps', count:'#map-count' }
+  { table:'mapDATA', file:'map-data.js', button:'#export-maps', count:'#map-count' },
+  { table:'npcDATA', file:'npc-data.js', button:'#export-npcs', count:'#npc-count' }
 ];
 const defaultEncoding = $('#encoding').empty();
 for (const [value,label] of textEncodings) defaultEncoding.append($('<option>').val(value).text(label));
 function invalidate() {
   parsedChecklist = null;
-  tables = null; $('#export-items,#export-monsters,#export-maps,#export-data-zip').prop('disabled',true);
-  $('#item-count,#monster-count,#map-count').text('0');
+  tables = null; $('#export-items,#export-monsters,#export-maps,#export-npcs,#export-data-zip').prop('disabled',true);
+  $('#item-count,#monster-count,#map-count,#npc-count').text('0');
 }
 function renderUploadChecklist() {
   const checklist = parsedChecklist || inspectUploads(sourceDescriptors());
@@ -52,7 +53,7 @@ function renderUploadChecklist() {
     const list = $('<ul>').appendTo(section);
     for (const source of group.sources) {
       let state = group.active ? (source.optional ? 'Optional — not selected' : 'Missing') : 'Not selected';
-      if (source.present) state = source.alternativeCount ? `Alternative selected (${source.alternativeCount} BMP${source.alternativeCount === 1 ? '' : 's'})` : source.id === 'spawns' ? `${source.count} spawn TXT file${source.count === 1 ? '' : 's'} selected` : 'Selected';
+      if (source.present) state = source.alternativeCount ? `Alternative selected (${source.alternativeCount} BMP${source.alternativeCount === 1 ? '' : 's'})` : source.id === 'spawns' ? `${source.count} spawn TXT file${source.count === 1 ? '' : 's'} selected` : source.id === 'npcScripts' ? `${source.count} NPC script TXT file${source.count === 1 ? '' : 's'} selected` : 'Selected';
       const row = $('<li>').toggleClass('is-selected',source.present).toggleClass('is-missing',group.active && !source.present).appendTo(list);
       $('<div>').addClass('checklist-file').append($('<code>').text(source.label), $('<span>').addClass('checklist-state').text(state)).appendTo(row);
       $('<small>').text(`${source.optional ? 'Optional. ' : ''}${source.help}`).appendTo(row);
@@ -61,20 +62,32 @@ function renderUploadChecklist() {
 }
 function renderFiles() {
   const list = $('#source-list').empty();
+  const fragment = document.createDocumentFragment();
   files.forEach((file,i)=>{
-    const bitmap = isMapBitmap(fileKey(file));
+    const path = fileKey(file);
+    const bitmap = isMapBitmap(path);
+    const note = bitmap
+      ? ' · Map BMP · filename only'
+      : isMapNameTable(path)
+        ? ' · Map codes'
+        : isCardIllustrationTable(path)
+          ? ' · Auto keeps legacy Western filenames'
+          : isNpcScriptFile({ name: file.name, webkitRelativePath: path })
+            ? ' · NPC script'
+            : '';
     const row = $('<li>').addClass('source-row');
     $('<span>').addClass('muted').text(String(i+1).padStart(2,'0')).appendTo(row);
-    $('<span>').addClass('file-name').text(fileKey(file)).append($('<small>').text(`${(file.size/1024).toFixed(1)} KB${bitmap ? ' · Map BMP · filename only' : isMapNameTable(fileKey(file)) ? ' · Map codes' : isCardIllustrationTable(fileKey(file)) ? ' · Auto keeps legacy Western filenames':''}`)).appendTo(row);
+    $('<span>').addClass('file-name').text(path).append($('<small>').text(`${(file.size/1024).toFixed(1)} KB${note}`)).appendTo(row);
     if (!bitmap) {
-      const encoding = $('<select>').addClass('file-encoding').attr('aria-label',`Encoding for ${fileKey(file)}`).append($('<option>').val('').text('Use default'));
+      const encoding = $('<select>').addClass('file-encoding').attr('aria-label',`Encoding for ${path}`).append($('<option>').val('').text('Use default'));
       for (const [value,label] of textEncodings) encoding.append($('<option>').val(value).text(label));
-      encoding.val(fileEncodings.get(fileKey(file)) || '').on('change',()=>{fileEncodings.set(fileKey(file),encoding.val());invalidate();renderUploadChecklist();}).appendTo(row);
+      encoding.val(fileEncodings.get(path) || '').on('change',()=>{fileEncodings.set(path,encoding.val());invalidate();renderUploadChecklist();}).appendTo(row);
     }
     for (const [label,offset] of [['↑',-1],['↓',1]]) $('<button>').text(label).attr('aria-label',`Move ${file.name} ${offset < 0 ? 'up':'down'}`).prop('disabled',i+offset < 0 || i+offset >= files.length).on('click',()=>{[files[i],files[i+offset]]=[files[i+offset],files[i]];invalidate();renderFiles();}).appendTo(row);
     $('<button>').text('×').attr('aria-label',`Remove ${file.name}`).on('click',()=>{files.splice(i,1);invalidate();renderFiles();}).appendTo(row);
-    list.append(row);
+    fragment.appendChild(row[0]);
   });
+  list[0].appendChild(fragment);
   $('#file-count').text(`${files.length} file${files.length === 1 ? '' : 's'} selected`); $('#build').prop('disabled',!files.length);
   renderUploadChecklist();
 }
@@ -153,7 +166,7 @@ $('#build').on('click',()=>{
   invalidate();
   if(files.reduce((sum,file)=>sum+file.size,0)>256*1024*1024){$('#build-status').text('Select less than 256 MB of source files per build.');return;}
   busy(true); $('#import-report').removeClass('error').empty().text('Reading your files…');$('#build-status').text('Building data tables…');
-  worker?.terminate(); worker = new Worker('assets/data-worker.js?v=drop-1',{type:'module'});
+  worker?.terminate(); worker = new Worker('assets/data-worker.js?v=npc-1',{type:'module'});
   worker.onmessage = async ({data})=>{
     if (data.type === 'progress') { $('#build-status').text(`Reading ${data.done} of ${data.total} files…`); return; }
     worker.terminate(); worker=null;
@@ -177,8 +190,9 @@ $('#build').on('click',()=>{
     const hasData = exports.some(entry => Object.keys(tables[entry.table]).length);
     $('#export-data-zip').prop('disabled',!hasData);
     $('#build-status').text((hasData ? 'Data tables are ready.' : 'No records found. Review the import report.') + uploadReminder);
-    $('<p>').addClass('success').text(`Built ${Object.keys(tables.itemDATA).length} items, ${Object.keys(tables.monsterDATA).length} monsters, and ${Object.keys(tables.mapDATA).length} maps.`).appendTo(report);
+    $('<p>').addClass('success').text(`Built ${Object.keys(tables.itemDATA).length} items, ${Object.keys(tables.monsterDATA).length} monsters, ${Object.keys(tables.mapDATA).length} maps, and ${Object.keys(tables.npcDATA).length} NPCs.`).appendTo(report);
     if (Object.keys(tables.mapDATA).length) $('<p>').text('Map names use the same map code as their ID, without the file extension. BMP image paths are relative to map/; copy the images to your website separately.').appendTo(report);
+    if (Object.keys(tables.npcDATA).length) $('<p>').text('NPC records include location, x, y, name, scriptName, and npcid. Extract matching NPC GIFs from GRF Extractor (npc/ folder).').appendTo(report);
     if (data.decoding?.length) {
       const encodingReport = $('<details>').append($('<summary>').text('File encodings used')).appendTo(report);
       const encodingList = $('<ul>').appendTo(encodingReport);

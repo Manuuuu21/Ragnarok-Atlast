@@ -1,4 +1,4 @@
-import { tableJSON } from './data-core.js?v=auto-save-1';
+import { tableJSON } from './data-core.js?v=npc-1';
 
 // Save separately so large item exports do not duplicate all three tables in
 // one request. Report each result, including any partial success.

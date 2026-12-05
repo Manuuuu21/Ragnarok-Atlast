@@ -1,8 +1,18 @@
 import { isMapNameTable, isMapBitmap } from './map-data.js?v=maps-4';
+import { isExcludedFolderTxt } from './npc-data.js?v=npc-1';
 
 const normalize = path => String(path).replace(/\\/g, '/');
 export const isSpawnConfig = path => /(?:^|\/)scripts_monsters\.conf$/i.test(normalize(path));
 export const isSpawnPath = path => /(?:(?:^|\/)mobs?\/|^(?:fields|dungeons)\/).*\.txt$/i.test(normalize(path));
+export function isNpcScriptFile(file) {
+  const path = normalize(file.webkitRelativePath || file.name);
+  if (/(?:^|\/)pre-re(?:\/|$)/i.test(path)) return false;
+  if (!/\.txt$/i.test(path)) return false;
+  if (isMapNameTable(path) || /(?:^|\/)num2cardillustnametable\.txt$/i.test(path)) return false;
+  if (/(?:item|mob|monster)_db/i.test(path.split('/').pop())) return false;
+  if (isSpawnPath(path) || isExcludedFolderTxt(path)) return false;
+  return true;
+}
 
 export function acceptsSourceFile(file, folder = false) {
   const path = normalize(file.webkitRelativePath || file.name);
@@ -11,7 +21,12 @@ export function acceptsSourceFile(file, folder = false) {
   if (isMapNameTable(path)) return true;
   if (isSpawnConfig(path)) return true;
   if (!/\.(lua|lub|ya?ml|txt)$/i.test(file.name)) return false;
-  return !folder || isSpawnPath(path) || /(?:iteminfo|item_db|mob_db|num2cardillustnametable|npcidentity|jobname)/i.test(file.name);
+  if (/\.txt$/i.test(file.name)) {
+    if (!folder) return true;
+    if (isSpawnPath(path) || /(?:item_db|mob_db|monster_db|num2cardillustnametable)/i.test(file.name)) return true;
+    return !isExcludedFolderTxt(path);
+  }
+  return !folder || /(?:iteminfo|item_db|mob_db|npcidentity|jobname)/i.test(file.name);
 }
 
 // Keep line numbers and quoted strings intact while removing script comments.

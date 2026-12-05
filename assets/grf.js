@@ -1,16 +1,19 @@
-import { OUTPUT_FOLDERS } from './grf-core.js?v=5';
+import { OUTPUT_FOLDERS } from './grf-core.js?v=6';
 import { ZipExport } from './zip-export.js?v=2';
 import { FolderExport } from './folder-export.js?v=2';
 import { openZipDestination } from './zip-destination.js';
 
 const $ = window.jQuery;
-let worker = null, busy = false, ready = false, total = 0, job = null;
-const settings = '#grf-file,#grf-encoding,#grf-mode,#grf-scale,#grf-speed,#grf-background';
+let worker = null, busy = false, ready = false, total = 0, job = null, scannedCounts = null;
+const settings = '#grf-file,#grf-encoding,#grf-mode,#grf-scale,#grf-speed,#grf-background,.grf-folder,#grf-select-all,#grf-select-none';
+const selectedFolders = () => $('.grf-folder:checked').map((_, el) => el.value).get();
+const selectedTotal = () => scannedCounts ? selectedFolders().reduce((sum, folder) => sum + (scannedCounts[folder] || 0), 0) : total;
 function controls() {
+  const activeTotal = selectedTotal();
   $(settings).prop('disabled', busy);
   $('#grf-action').prop('disabled', busy || $('#grf-mode').val() !== 'selected');
-  $('#grf-save').prop('disabled', busy || !ready || !total || !window.showDirectoryPicker);
-  $('#grf-zip').prop('disabled', busy || !ready || !total);
+  $('#grf-save').prop('disabled', busy || !ready || !activeTotal || !window.showDirectoryPicker);
+  $('#grf-zip').prop('disabled', busy || !ready || !activeTotal);
   $('#grf-cancel').prop('hidden', !busy).prop('disabled', job?.zip?.state === 'committing');
 }
 function status(message) { $('#grf-status').text(message); }
@@ -21,6 +24,13 @@ function previewSummary(counts, exported = false) {
     ? `${headgear.toLocaleString()} headgear and ${garment.toLocaleString()} costume garment ACT/SPR pairs ${exported ? 'exported' : 'found'}. ${exported ? 'The preview files and sprite/manifest.json are included in the export.' : 'The preview files and sprite/manifest.json will be generated automatically when you export.'}`
     : 'No preview sprites available in this archive. See the report for missing mappings or assets.');
 }
+function updateSelectionStatus() {
+  if (!ready || busy) return;
+  const activeTotal = selectedTotal();
+  status(activeTotal
+    ? `${activeTotal.toLocaleString()} of ${total.toLocaleString()} resources selected. Click Download as ZIP or Extract to folder to begin.`
+    : 'Select at least one output folder with available resources to export.');
+}
 async function discard(target) {
   if (!target?.zip) return;
   try { await target.zip.abort(); }
@@ -28,11 +38,14 @@ async function discard(target) {
 }
 function stop(message) {
   const target = job; job = null;
-  worker?.terminate(); worker = null; ready = false; busy = false;
+  worker?.terminate(); worker = null; ready = false; busy = false; scannedCounts = null;
   discard(target).catch(error => report([`Could not discard the unfinished ZIP: ${error.message}`]));
   status(message); controls();
 }
 $('#grf-mode').on('change', controls);
+$('.grf-folder').on('change', () => { controls(); updateSelectionStatus(); });
+$('#grf-select-all').on('click', () => { $('.grf-folder').prop('checked', true); controls(); updateSelectionStatus(); });
+$('#grf-select-none').on('click', () => { $('.grf-folder').prop('checked', false); controls(); updateSelectionStatus(); });
 $('#grf-encoding').on('change', () => {
   stop('Filename encoding changed. Choose your GRF again to rescan.');
   $('#grf-summary').text('Choose archive again');
@@ -41,24 +54,27 @@ $('#grf-encoding').on('change', () => {
 });
 $('#grf-file').on('change', function () {
   const file = this.files[0]; this.value = ''; if (!file) return;
-  worker?.terminate(); ready = false; busy = true; total = 0; controls();
+  worker?.terminate(); ready = false; busy = true; total = 0; scannedCounts = null; controls();
   $('#grf-progress').val(0); $('#grf-summary').text(file.name); $('#grf-zip-download').prop('hidden', true);
   for (const folder of OUTPUT_FOLDERS) $(`#grf-count-${folder}`).text('—');
   report([]); status('Reading GRF file table…');
   $('#grf-preview-summary').text('Checking headgear and costume garment preview assets…');
-  const activeWorker = worker = new Worker('assets/grf-worker.js?v=9', { type: 'module' });
+  const activeWorker = worker = new Worker('assets/grf-worker.js?v=10', { type: 'module' });
   activeWorker.onerror = event => { if (worker === activeWorker) stop(event.message || 'GRF worker failed.'); };
   activeWorker.onmessage = async ({ data }) => {
     if (worker !== activeWorker) return;
     if (data.type === 'ready') {
-      ready = true; busy = false; total = data.total;
+      ready = true; busy = false; total = data.total; scannedCounts = { ...data.counts };
       for (const folder of OUTPUT_FOLDERS) {
-        const count = data.counts[folder], noun = ['monster', 'sprite'].includes(folder) ? 'pair' : 'file';
+        const count = data.counts[folder], noun = ['monster', 'npc', 'sprite'].includes(folder) ? 'pair' : 'file';
         $(`#grf-count-${folder}`).text(`${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`);
       }
       report(data.problems);
       previewSummary(data.previewCounts);
-      status(total ? `${total.toLocaleString()} resources found. Click Download as ZIP or Extract to folder to begin.` : 'No supported resources found. Check the archive and filename encoding.');
+      const activeTotal = selectedTotal();
+      status(total
+        ? (activeTotal ? `${activeTotal.toLocaleString()} resources ready (${total.toLocaleString()} found). Click Download as ZIP or Extract to folder to begin.` : `${total.toLocaleString()} resources found. Select at least one output folder to export.`)
+        : 'No supported resources found. Check the archive and filename encoding.');
       controls();
     } else if (data.type === 'progress') {
       $('#grf-progress').val(data.total ? data.done / data.total * 100 : 0); status(data.message);
@@ -93,8 +109,10 @@ $('#grf-file').on('change', function () {
         }
         if (worker !== activeWorker) return;
         report(data.problems); $('#grf-progress').val(100);
-        $('#grf-count-sprite').text(`${data.counts.sprite.toLocaleString()} ${data.counts.sprite === 1 ? 'pair' : 'pairs'}`);
-        previewSummary(data.previewCounts, true);
+        if ((data.exportedFolders || OUTPUT_FOLDERS).includes('sprite')) {
+          $('#grf-count-sprite').text(`${data.counts.sprite.toLocaleString()} ${data.counts.sprite === 1 ? 'pair' : 'pairs'}`);
+          previewSummary(data.previewCounts, true);
+        }
         status(`${data.successful.toLocaleString()} resources exported${data.problems.length ? `; ${data.problems.length} ${data.problems.length === 1 ? 'issue' : 'issues'} listed in the report` : ''}. ${label}`);
       } catch (error) {
         if (worker !== activeWorker) return;
@@ -122,7 +140,8 @@ async function newExportFolder(parent) {
   throw new Error('Cannot create a unique export directory.');
 }
 async function startExport(destination) {
-  if (busy || !ready || !total) return;
+  const folders = selectedFolders();
+  if (busy || !ready || !selectedTotal() || !folders.length) return;
   const action = Number($('#grf-action').val());
   if (!Number.isInteger(action) || action < 0 || action > 999) { status('Enter an action index from 0 to 999.'); return; }
   busy = true; controls(); $('#grf-progress').val(0); $('#grf-zip-download').prop('hidden', true);
@@ -146,7 +165,7 @@ async function startExport(destination) {
     }
     if (worker !== activeWorker) return;
     status('Starting extraction…');
-    activeWorker.postMessage({ type: 'export', options: { mode: $('#grf-mode').val(), action, scale: Number($('#grf-scale').val()), speed: Number($('#grf-speed').val()), background: $('#grf-background').val() || null } });
+    activeWorker.postMessage({ type: 'export', options: { folders, mode: $('#grf-mode').val(), action, scale: Number($('#grf-scale').val()), speed: Number($('#grf-speed').val()), background: $('#grf-background').val() || null } });
   } catch (error) {
     await discard(target).catch(() => {});
     if (worker !== activeWorker) return;

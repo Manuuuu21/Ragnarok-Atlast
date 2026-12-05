@@ -1,4 +1,4 @@
-import { acceptsSourceFile, isSpawnPath, isSpawnConfig } from './monster-spawns.js?v=upload-checklist-1';
+import { acceptsSourceFile, isSpawnPath, isSpawnConfig, isNpcScriptFile } from './monster-spawns.js?v=npc-1';
 import { isMapBitmap } from './map-data.js?v=maps-4';
 
 const groups = [
@@ -17,30 +17,52 @@ const groups = [
   ] },
   { id: 'maps', output: 'map-data.js', kinds: ['maps'], sources: [
     { id: 'mapNames', label: 'mapnametable.txt', pattern: /^mapnametable\.txt$/i, help: 'Extract from data.grf. A map/ BMP folder or individual map BMPs can also build this table.' }
+  ] },
+  { id: 'npcs', output: 'npc-data.js', kinds: ['npcs'], sources: [
+    { id: 'npcScripts', label: 'npc/ — NPC script TXT files', help: 'Choose an NPC folder (such as npc/, npc/cities/, or npc/re/) or individual script TXT files. Pre-Renewal (pre-re/) files are excluded.' },
+    { id: 'npcJobNames', label: 'jobname.lub', pattern: /^jobname\.(?:lub|lua)$/i, optional: true, help: 'Extract from data.grf — resolves spriteName and gif filenames for numeric NPC IDs.' },
+    { id: 'npcIdentityRef', label: 'npcidentity.lub', pattern: /^npcidentity\.(?:lub|lua)$/i, optional: true, help: 'Extract from data.grf — maps numeric NPC IDs and constants to jobname.lub.' }
   ] }
 ];
 
 // This is a selection checklist, not a claim that the files contain valid data.
-// Parsed kinds identify custom filenames and individually selected spawn TXT files
-// once the importer has read them (file pickers may omit folder paths).
+// Parsed kinds identify custom filenames and individually selected spawn/NPC TXT
+// files once the importer has read them (file pickers may omit folder paths).
 export function inspectUploads(files, parsed = []) {
   const sources = files.filter(file => acceptsSourceFile(file)).map(file => {
     const path = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
-    return { path, basename: path.split('/').pop() };
+    return { path, basename: path.split('/').pop(), raw: file };
   });
   const spawnPaths = new Set(sources.filter(file => isSpawnPath(file.path)).map(file => file.path));
-  for (const file of parsed) if (file.kind === 'spawns' && file.entries.length) spawnPaths.add(file.name.replace(/\\/g, '/'));
+  const npcScriptPaths = new Set(sources.filter(file => isNpcScriptFile(file.raw)).map(file => file.path));
+  for (const file of parsed) {
+    const path = file.name.replace(/\\/g, '/');
+    if (file.kind === 'spawns') {
+      npcScriptPaths.delete(path);
+      if (file.entries.length) spawnPaths.add(path);
+    } else if (file.kind === 'npcs') {
+      npcScriptPaths.add(path);
+    }
+  }
   const bitmapCount = sources.filter(file => isMapBitmap(file.path)).length;
   return groups.map(group => {
     const rows = group.sources.map(source => {
-      const count = source.id === 'spawns' ? spawnPaths.size : sources.filter(file => source.pattern.test(file.basename)).length;
+      const count = source.id === 'spawns'
+        ? spawnPaths.size
+        : source.id === 'npcScripts'
+          ? npcScriptPaths.size
+          : sources.filter(file => source.pattern.test(file.basename)).length;
       const alternativeCount = source.id === 'mapNames' && !count ? bitmapCount : 0;
       return { id: source.id, label: source.label, help: source.help, optional: !!source.optional, count, alternativeCount, present: count > 0 || alternativeCount > 0 };
     });
     const relatedFilename = sources.some(file => group.id === 'items'
       ? /^(?:iteminfo|item_db)/i.test(file.basename)
       : group.id === 'monsters' && (/^(?:mob|monster)_db/i.test(file.basename) || isSpawnConfig(file.path)));
-    const active = rows.some(row => row.present) || relatedFilename || parsed.some(file => group.kinds.includes(file.kind));
+    // Optional jobname/npcidentity files belong to monsters too; only activate npcs
+    // when at least one NPC script TXT file is selected or parsed.
+    const active = group.id === 'npcs'
+      ? npcScriptPaths.size > 0 || parsed.some(file => file.kind === 'npcs')
+      : rows.some(row => row.present) || relatedFilename || parsed.some(file => group.kinds.includes(file.kind));
     return { id: group.id, output: group.output, active, sources: rows, missing: rows.filter(row => !row.present) };
   });
 }
@@ -51,7 +73,14 @@ export function missingUploadWarnings(checklist) {
     const missing = group.missing.filter(source => !source.optional);
     const optional = group.missing.filter(source => source.optional);
     if (missing.length) warnings.push(`Upload checklist for ${group.output}: guide files not selected: ${missing.map(source => source.label).join(', ')}. Partial or custom builds are allowed; include these files when you need the full guide data.`);
-    if (optional.length) warnings.push(`Upload checklist for ${group.output}: optional sources not selected: ${optional.map(source => source.label).join(', ')}. Add them if you need ${group.id === 'items' ? 'card illustration filenames' : 'spawn maps and quantities'}.`);
+    if (optional.length) {
+      const reason = group.id === 'items'
+        ? 'card illustration filenames'
+        : group.id === 'npcs'
+          ? 'client sprite mappings for numeric NPC IDs'
+          : 'spawn maps and quantities';
+      warnings.push(`Upload checklist for ${group.output}: optional sources not selected: ${optional.map(source => source.label).join(', ')}. Add them if you need ${reason}.`);
+    }
     return warnings;
   });
 }

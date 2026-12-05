@@ -1,8 +1,8 @@
 import { legacyLuaText } from './lua-legacy.js';
 import { parseAct, parseSpr } from './formats.js';
 import { readAccessoryTable } from './accessory-tables.js';
-import { readGrfEntry } from './grf-core.js?v=5';
-import { garmentEntry, planGarmentSprites } from './garment-extraction.js?v=1';
+import { readGrfEntry } from './grf-core.js?v=6';
+import { garmentEntry, planGarmentSprites } from './garment-extraction.js?v=2';
 
 const basePaths = new Map();
 for (const [gender, sex] of [['male', '남'], ['female', '여']]) {
