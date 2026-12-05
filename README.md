@@ -1,6 +1,6 @@
 # Ragnarok Atlas
 
-A local toolkit for **rAthena Renewal** with a database builder, GRF extractor, ACT/SPR-to-GIF converter, and searchable item, monster, and map database. The builder pages use PHP, HTML, CSS, JavaScript, and jQuery; Data Search and its headgear viewer use HTML, CSS, and JavaScript.
+A local toolkit for **rAthena and Ragnarok Online** with a database builder, GRF extractor, ACT/SPR-to-GIF converter, and searchable item, monster, and map database. The builder pages use PHP, HTML, CSS, JavaScript, and jQuery; Data Search and its headgear viewer use HTML, CSS, and JavaScript.
 
 ## Requirements
 
