@@ -20,7 +20,7 @@ function page_end($module) {
         <div class="panel-body">
             <p>Choose how Data Builder saves your generated tables.</p>
             <label class="settings-option"><input type="checkbox" id="save-directly" checked aria-describedby="save-directly-help"><span>Save data directly to <code>search-app/lib/</code></span></label>
-            <p id="save-directly-help" class="hint">When enabled, each successful build saves populated <code>item-data.js</code>, <code>monster-data.js</code>, and <code>map-data.js</code> tables to this folder, replacing their previous files. When disabled, use the download buttons; files in this folder stay untouched.</p>
+            <p id="save-directly-help" class="hint">When enabled, each successful build saves populated <code>item-data.js</code>, <code>monster-data.js</code>, <code>map-data.js</code>, and <code>npc-data.js</code> tables to this folder, replacing their previous files. When disabled, use the download buttons; files in this folder stay untouched.</p>
             <p id="settings-busy" class="hint" hidden>Wait for the current build to finish before changing this setting.</p>
             <p id="settings-status" class="hint" role="status">Changes apply immediately and are remembered in this browser. Enabled by default.</p>
         </div>

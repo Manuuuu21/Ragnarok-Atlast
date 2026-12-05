@@ -3,6 +3,7 @@ const BUILDER_TABLE_FILES = [
     'itemDATA' => 'item-data.js',
     'monsterDATA' => 'monster-data.js',
     'mapDATA' => 'map-data.js',
+    'npcDATA' => 'npc-data.js',
 ];
 const BUILDER_TABLE_LIMIT = 128 * 1024 * 1024;
 
