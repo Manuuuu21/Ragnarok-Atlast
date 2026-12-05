@@ -1,4 +1,4 @@
-/* Item, monster, and map searches share local data and links between results. */
+/* Item, monster, map, and NPC searches share local data and links between results. */
 (() => {
   'use strict';
   const $ = selector => document.querySelector(selector);
@@ -10,6 +10,7 @@
   };
   const dropSourcePageSize = 10;
   const mapSpawnPageSize = 10;
+  const mapNpcPageSize = 10;
   const headgearLocations = new Map([
     ['Headgear (Top)', ['Head_Top', 'Costume_Head_Top']],
     ['Headgear (Middle)', ['Head_Mid', 'Costume_Head_Mid']],
@@ -46,8 +47,8 @@
   function saveView() {
     if (!viewReady) return;
     const expanded = {};
-    document.querySelectorAll('[id^="drop-sources-"], [id^="map-spawn-rows-"]').forEach(list => {
-      expanded[list.id] = list.querySelectorAll('.drop-row:not([hidden]), .map-spawn-row:not([hidden])').length;
+    document.querySelectorAll('[id^="drop-sources-"], [id^="map-spawn-rows-"], [id^="map-monster-rows-"], [id^="map-npc-rows-"]').forEach(list => {
+      expanded[list.id] = list.querySelectorAll('.drop-row:not([hidden]), .map-spawn-row:not([hidden]), .map-monster-row:not([hidden]), .map-npc-row:not([hidden])').length;
     });
     const openRecords = [...document.querySelectorAll('.compact-result[open]')].map(row => row.dataset.recordId);
     history.replaceState({ ...history.state, ragnarokView: { x: scrollX, y: scrollY, expanded, openRecords } }, '', location.href);
@@ -65,7 +66,7 @@
     const page = Number(params.get('page'));
     const view = history.state?.ragnarokView;
     Object.assign(state, {
-      kind: ['monster', 'map'].includes(params.get('kind')) ? params.get('kind') : 'item',
+      kind: ['monster', 'map', 'npc'].includes(params.get('kind')) ? params.get('kind') : 'item',
       query: params.get('q') || '', category: params.get('category') || '',
       sort: ['name', 'name-desc'].includes(params.get('sort')) ? params.get('sort') : 'id',
       page: Number.isSafeInteger(page) && page > 0 ? page : 1,
@@ -88,8 +89,8 @@
     for (const [id, count] of Object.entries(restoreExpanded ? view?.expanded || {} : {})) {
       const list = document.getElementById(id);
       if (!list) continue;
-      [...list.querySelectorAll('.drop-row, .map-spawn-row')].slice(0, count).forEach(row => { row.hidden = false; });
-      if (!list.querySelector('.drop-row[hidden], .map-spawn-row[hidden]')) list.closest('section').querySelector('[data-show-more-drops], [data-show-more-maps]')?.remove();
+      [...list.querySelectorAll('.drop-row, .map-spawn-row, .map-monster-row, .map-npc-row')].slice(0, count).forEach(row => { row.hidden = false; });
+      if (!list.querySelector('.drop-row[hidden], .map-spawn-row[hidden], .map-monster-row[hidden], .map-npc-row[hidden]')) list.closest('section').querySelector('[data-show-more-drops], [data-show-more-maps], [data-show-more-map-monsters], [data-show-more-npcs]')?.remove();
     }
     requestAnimationFrame(() => {
       if (currentActivation === activationId) window.scrollTo(view?.x || 0, view?.y || 0);
@@ -99,6 +100,14 @@
   const clean = value => String(value ?? '').replace(/\^[0-9a-f]{6}/gi, '').replace(/<[^>]*>/g, '');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const normalize = value => clean(value).toLocaleLowerCase().replace(/[_\s]+/g, ' ').trim();
+  const kindLabel = (kind, plural = false) => kind === 'npc' ? (plural ? 'NPCs' : 'NPC') : `${kind}${plural ? 's' : ''}`;
+  const npcSpriteIdNumber = record => record.spriteId != null && Number.isFinite(Number(record.spriteId)) ? Number(record.spriteId) : (typeof record.npcid === 'number' && Number.isFinite(record.npcid) ? record.npcid : null);
+  const npcFacingLabel = value => {
+    const dirs = ['N', 'NW', 'W', 'SW', 'S', 'SE', 'E', 'NE'];
+    return Number.isInteger(value) && dirs[value] ? `${value} (${dirs[value]})` : value != null ? String(value) : undefined;
+  };
+  const npcTypeLabel = type => ({ script: 'Script', duplicate: 'Duplicate', shop: 'Shop', cashshop: 'Cash Shop', itemshop: 'Item Shop', pointshop: 'Point Shop', marketshop: 'Market Shop', barter: 'Barter' }[String(type || '').toLowerCase()] || type || 'NPC');
+  const safeDomId = value => String(value).replace(/[^a-zA-Z0-9_-]+/g, '-');
   const placeholder = '<span class="missing-art"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m3 18 6-6 4 4 3-3 5 5"/></svg><span>Image unavailable</span></span>';
   const resolvedImages = new Map();
   const transparentSprites = new Map();
@@ -141,6 +150,14 @@
   function imagePaths(record, kind, large = false) {
     if (kind === 'map') return ['bmp', 'gif', 'png', 'webp', 'jpg', 'jpeg'].flatMap(extension => assetPaths('map', `${record.id}.${extension}`));
     if (kind === 'monster') return assetPaths('monster', record.gif);
+    if (kind === 'npc') {
+      const spriteId = npcSpriteIdNumber(record);
+      return [...new Set([
+        ...assetPaths('npc', record.gif),
+        ...(spriteId != null ? assetPaths('npc', `${spriteId}.gif`) : []),
+        ...assetPaths('monster', record.gif)
+      ])];
+    }
     const resource = record.client?.identifiedResourceName || record.client?.unidentifiedResourceName;
     const filename = resource ? `${resource}.bmp` : '';
     return large ? [...assetPaths('cardbmp', record.cardBmp), ...assetPaths('collection', filename)] : assetPaths('item', filename);
@@ -176,11 +193,19 @@
       script.src = `lib/${kind}-data.js?v=${Date.now()}`;
       script.onload = () => {
         try {
-          const data = kind === 'item' ? itemDATA : kind === 'monster' ? monsterDATA : mapDATA;
+          const data = kind === 'item' ? itemDATA : kind === 'monster' ? monsterDATA : kind === 'map' ? mapDATA : npcDATA;
           const records = Object.values(data);
-          const searchKeys = new Map(records.map(record => [record.id, normalize(`${record.id} ${record.name} ${record.aegisName}`)]));
+          const searchKeys = kind === 'npc'
+            ? new Map(records.map(record => [record.id, normalize([record.name, record.scriptName, record.spriteName, typeof record.npcid === 'string' ? record.npcid : ''].filter(Boolean).join(' '))]))
+            : new Map(records.map(record => [record.id, normalize(`${record.id} ${record.name} ${record.aegisName}`)]));
+          const spriteIds = kind === 'npc'
+            ? new Map(records.map(record => {
+                const spriteId = npcSpriteIdNumber(record);
+                return [record.id, spriteId != null ? String(spriteId) : ''];
+              }))
+            : undefined;
           const byAegis = new Map(records.filter(record => record.aegisName).map(record => [record.aegisName, record]));
-          databases[kind] = { data, records, searchKeys, byAegis };
+          databases[kind] = { data, records, searchKeys, byAegis, ...(spriteIds ? { spriteIds } : {}) };
           if (kind === 'monster') {
             const droppedBy = new Map();
             for (const monster of records) {
@@ -207,6 +232,7 @@
     return loading[kind];
   }
   function category(record) {
+    if (state.kind === 'npc') return record.location || 'Unspecified';
     const value = state.kind === 'item' ? record.server?.Type : record.server?.Race;
     const canonical = { delayconsume: 'DelayConsume', petarmor: 'PetArmor', petegg: 'PetEgg', shadowgear: 'ShadowGear' };
     return canonical[value?.toLowerCase()] || value || 'Unspecified';
@@ -223,7 +249,8 @@
       values.sort();
     }
     if (state.kind === 'monster') values.unshift('MVP');
-    $('#category').innerHTML = `<option value="">${state.kind === 'item' ? 'All types' : 'All races'}</option>` + values.map(value => `<option value="${escape(value)}">${escape(value)}</option>`).join('');
+    const allLabel = state.kind === 'item' ? 'All types' : state.kind === 'monster' ? 'All races' : 'All locations';
+    $('#category').innerHTML = `<option value="">${allLabel}</option>` + values.map(value => `<option value="${escape(value)}">${escape(value)}</option>`).join('');
     $('#category').value = state.category;
   }
   async function activate(kind, reset = true, historyMode = 'push') {
@@ -242,12 +269,19 @@
       tab.tabIndex = active ? 0 : -1;
     });
     $('#results-panel').setAttribute('aria-labelledby', `${kind}-tab`);
-    $('#search').placeholder = `Search ${kind}s by name or ID…`;
-    $('#search-form label[for="search"]').textContent = kind === 'map' ? 'Search by map name' : 'Search by name, ID, or Aegis name';
-    if (kind === 'map') $('#search').placeholder = 'Search maps by name, e.g. prt_maze03…';
+    $('#search').placeholder = kind === 'map'
+      ? 'Search maps by name, e.g. prt_maze03…'
+      : kind === 'npc'
+      ? 'Search NPCs by name, script name, sprite ID, or sprite name…'
+      : `Search ${kindLabel(kind, true)} by name or ID…`;
+    $('#search-form label[for="search"]').textContent = kind === 'map'
+      ? 'Search by map name'
+      : kind === 'npc'
+      ? 'Search by NPC name, script name, sprite ID, or sprite name'
+      : 'Search by name, ID, or Aegis name';
     $('#category').hidden = $('#category-label').hidden = kind === 'map';
-    $('#sort option[value="id"]').textContent = kind === 'map' ? 'Map: A–Z' : 'ID: low to high';
-    $('#category-label').textContent = kind === 'item' ? 'Item type' : 'Monster race';
+    $('#sort option[value="id"]').textContent = kind === 'map' ? 'Map: A–Z' : kind === 'npc' ? 'Sprite ID: low to high' : 'ID: low to high';
+    $('#category-label').textContent = kind === 'item' ? 'Item type' : kind === 'monster' ? 'Monster race' : 'Location';
     $('#category').disabled = true;
     document.querySelectorAll('[data-view]').forEach(button => {
       button.disabled = true;
@@ -255,13 +289,17 @@
     });
     $('#pagination').hidden = true;
     $('#results').setAttribute('aria-busy', 'true');
-    $('#results-title').textContent = `All ${kind}s`;
+    $('#results-title').textContent = `All ${kindLabel(kind, true)}`;
     $('#result-summary').textContent = 'Loading database…';
-    $('#results').innerHTML = `<div class="empty-state"><span class="loading-dot"></span><h3>Opening the ${kind} database</h3><p>Preparing your adventurer’s reference…</p></div>`;
+    $('#results').innerHTML = `<div class="empty-state"><span class="loading-dot"></span><h3>Opening the ${kindLabel(kind)} database</h3><p>Preparing your adventurer’s reference…</p></div>`;
     try {
-      await Promise.all(['item', 'monster', 'map'].map(loadDatabase));
+      const npcLoad = loadDatabase('npc');
+      await Promise.all([
+        ...['item', 'monster', 'map'].map(loadDatabase),
+        kind === 'npc' ? npcLoad : npcLoad.catch(() => { $('#npc-count').textContent = '0'; })
+      ]);
       if (currentActivation !== activationId) return;
-      if (!databases.map.spawnsLoaded) buildMapDatabase();
+      if (!databases.map.spawnsLoaded || (databases.npc && !databases.map.npcsLoaded)) buildMapDatabase();
       buildFilters();
       $('#category').disabled = false;
       document.querySelectorAll('[data-view]').forEach(button => { button.disabled = false; });
@@ -272,7 +310,10 @@
       viewReady = true;
       $('#result-summary').textContent = 'Database unavailable';
       $('#results').setAttribute('aria-busy', 'false');
-      $('#results').innerHTML = `<div class="empty-state"><h3>The database could not be opened</h3><p>Check that lib/item-data.js, lib/monster-data.js, and lib/map-data.js are available and try again.</p><button class="primary" id="retry">Try again</button></div>`;
+      const missingHint = kind === 'npc'
+        ? 'Check that lib/npc-data.js has been generated in Data Builder and placed in lib/, then try again.'
+        : 'Check that lib/item-data.js, lib/monster-data.js, and lib/map-data.js are available and try again.';
+      $('#results').innerHTML = `<div class="empty-state"><h3>The ${kindLabel(kind)} database could not be opened</h3><p>${missingHint}</p><button class="primary" id="retry">Try again</button></div>`;
       $('#retry').onclick = () => activate(kind, false);
     }
   }
@@ -280,7 +321,7 @@
     state.query = $('#search').value.trim();
     state.category = $('#category').value;
     state.sort = $('#sort').value;
-    if (!databases.item || !databases.monster?.droppedBy) return;
+    if (!databases[state.kind] || (state.kind !== 'npc' && (!databases.item || !databases.monster?.droppedBy))) return;
     const db = databases[state.kind];
     const words = normalize(state.query).split(' ').filter(Boolean);
     // Numeric queries match ID prefixes as you type. Names accept multiple words and Aegis underscores.
@@ -296,9 +337,27 @@
         : state.kind === 'item' && headgearLocations.has(state.category)
         ? record.server?.Type === 'Armor' && headgearLocations.get(state.category).some(slot => record.server?.Locations?.[slot] === true)
         : category(record) === state.category);
-      return matchesCategory && (state.kind !== 'map' && /^\d+$/.test(state.query) ? String(record.id).startsWith(state.query) : words.every(word => db.searchKeys.get(record.id).includes(word)));
+      if (!matchesCategory) return false;
+      if (!state.query) return true;
+      if (state.kind === 'npc') {
+        const textKey = db.searchKeys.get(record.id) || '';
+        const spriteId = db.spriteIds.get(record.id) || '';
+        if (/^\d+$/.test(state.query)) return (spriteId && spriteId.startsWith(state.query)) || textKey.includes(state.query);
+        return words.every(word => textKey.includes(word) || (/^\d+$/.test(word) && spriteId.startsWith(word)));
+      }
+      return state.kind !== 'map' && /^\d+$/.test(state.query) ? String(record.id).startsWith(state.query) : words.every(word => db.searchKeys.get(record.id).includes(word));
     });
-    matches.sort(state.sort === 'id' ? (a,b) => state.kind === 'map' ? a.id.localeCompare(b.id) : a.id-b.id : (a,b) => clean(a.name).localeCompare(clean(b.name)) * (state.sort === 'name-desc' ? -1 : 1) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+    matches.sort(state.sort === 'id'
+      ? (a, b) => {
+          if (state.kind === 'map') return a.id.localeCompare(b.id);
+          if (state.kind === 'npc') {
+            const aId = npcSpriteIdNumber(a) ?? Number.MAX_SAFE_INTEGER;
+            const bId = npcSpriteIdNumber(b) ?? Number.MAX_SAFE_INTEGER;
+            return aId - bId || a.location.localeCompare(b.location) || clean(a.name).localeCompare(clean(b.name)) || a.id.localeCompare(b.id);
+          }
+          return a.id - b.id;
+        }
+      : (a, b) => clean(a.name).localeCompare(clean(b.name)) * (state.sort === 'name-desc' ? -1 : 1) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
     state.page = Math.min(state.page, Math.max(1, Math.ceil(matches.length/pageSize())));
     writeHistory(historyMode, capture);
     render();
@@ -349,11 +408,11 @@
     const data = Object.create(null);
     const getMap = name => {
       const id = name.toLowerCase();
-      return data[id] ||= { id, name: id, spawns: [] };
+      return data[id] ||= { id, name: id, spawns: [], npcs: [] };
     };
     for (const [key, record] of Object.entries(databases.map.data)) {
       const id = String(record.id || key).toLowerCase();
-      data[id] = { ...record, id, name: record.name || id, spawns: [] };
+      data[id] = { ...record, id, name: record.name || id, spawns: [], npcs: [] };
     }
     for (const monster of databases.monster.records) {
       for (const spawn of monster.spawns || []) {
@@ -361,12 +420,18 @@
         getMap(spawn.map).spawns.push({ monster, ...spawn });
       }
     }
+    for (const npc of databases.npc?.records || []) {
+      if (!npc.location) continue;
+      getMap(npc.location).npcs.push(npc);
+    }
     const records = Object.values(data);
     for (const map of records) {
       map.spawns.sort((a, b) => clean(a.monster.name).localeCompare(clean(b.monster.name)) || a.monster.id - b.monster.id);
       map.monsterCount = new Set(map.spawns.map(spawn => spawn.monster.id)).size;
+      map.npcs.sort((a, b) => clean(a.name).localeCompare(clean(b.name)) || (a.scriptName || '').localeCompare(b.scriptName || '') || (a.x ?? 0) - (b.x ?? 0) || (a.y ?? 0) - (b.y ?? 0));
+      map.npcCount = map.npcs.length;
     }
-    databases.map = { data, records, spawnsLoaded: true, searchKeys: new Map(records.map(map => [map.id, normalize(`${map.id} ${map.name}`)])) };
+    databases.map = { data, records, spawnsLoaded: true, npcsLoaded: Boolean(databases.npc), searchKeys: new Map(records.map(map => [map.id, normalize(`${map.id} ${map.name}`)])) };
     $('#map-count').textContent = number(records.length);
   }
   function monsterRank(monster) {
@@ -375,13 +440,22 @@
     if (server.Modes?.Mvp === true || monster.id === 1873) return ' (Boss Monster)';
     return '';
   }
+  function mapNpcColumn(record) {
+    const npcs = record.npcs || [];
+    const listId = `map-npc-rows-${safeDomId(record.id)}`;
+    return `<section class="map-npcs" aria-label="NPCs on ${escape(record.name)}"><h4>NPCs</h4>${npcs.length ? `<div class="map-npc-list" id="${escape(listId)}">${npcs.map((npc, index) => {
+      const npcIdDisplay = npcSpriteIdNumber(npc) ?? npc.npcid;
+      return `<div class="map-npc-row"${index >= mapNpcPageSize ? ' hidden' : ''}><button type="button" class="drop-link map-npc-link" data-npc-id="${escape(npc.id)}"><span class="map-npc-sprite" aria-hidden="true">${art(npc, 'npc')}</span><span class="map-npc-info"><span class="map-npc-title"><strong>${escape(clean(npc.name))}</strong>${npc.scriptName ? `<span class="map-npc-script">${escape(npc.scriptName)}</span>` : ''}</span><span class="id">#${escape(String(npcIdDisplay ?? '—'))}</span><span class="map-npc-coords">${escape(npc.x)}, ${escape(npc.y)}</span></span></button></div>`;
+    }).join('')}</div>${npcs.length > mapNpcPageSize ? `<button type="button" class="page-button show-more-npcs" data-show-more-npcs aria-controls="${escape(listId)}" aria-label="Click to Show more details: NPCs on ${escape(record.name)}">Click to Show more details</button>` : ''}` : '<p class="unavailable">No NPC data available for this map.</p>'}</section>`;
+  }
   function mapResult(record) {
-    const headingId = `map-name-${record.id}`;
-    return `<article class="result map-result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 id="${escape(headingId)}">${escape(record.name)}</h3><span class="id">Map</span></div><span class="badge">${number(record.monsterCount)} monster${record.monsterCount === 1 ? '' : 's'}</span></header><div class="map-result-body"><figure class="map-preview"><div class="map-image">${art(record, 'map', true)}</div><figcaption>${escape(record.name)}</figcaption></figure><section class="map-monsters" aria-label="Monsters on ${escape(record.name)}"><h4>Monster spawns</h4>${record.spawns.length ? `<div class="map-monster-list">${record.spawns.map(spawn => {
+    const headingId = `map-name-${safeDomId(record.id)}`;
+    const monsterListId = `map-monster-rows-${safeDomId(record.id)}`;
+    return `<article class="result map-result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 id="${escape(headingId)}">${escape(record.name)}</h3><span class="id">Map</span></div><div class="map-badges"><span class="badge">${number(record.monsterCount)} monster${record.monsterCount === 1 ? '' : 's'}</span><span class="badge">${number(record.npcCount || 0)} NPC${record.npcCount === 1 ? '' : 's'}</span></div></header><div class="map-result-body"><figure class="map-preview"><div class="map-image">${art(record, 'map', true)}</div><figcaption>${escape(record.name)}</figcaption></figure><section class="map-monsters" aria-label="Monsters on ${escape(record.name)}"><h4>Monster spawns</h4>${record.spawns.length ? `<div class="map-monster-list" id="${escape(monsterListId)}">${record.spawns.map((spawn, index) => {
       const monster = spawn.monster;
       const s = monster.server || {};
-      return `<div class="map-monster-row"><button type="button" class="drop-link map-monster-link" data-monster-id="${escape(monster.id)}"><span class="map-monster-sprite" aria-hidden="true">${art(monster, 'monster')}</span><span class="map-monster-info"><strong>${escape(clean(monster.name))}${monsterRank(monster)}</strong><span class="id">#${escape(monster.id)}</span><span class="map-monster-stats">HP: ${s.Hp != null ? number(s.Hp) : 'Not specified'} · Level: ${s.Level != null ? number(s.Level) : 'Not specified'}</span></span></button><dl class="map-spawn-values"><div><dt>Spawn count</dt><dd>${spawn.count != null ? number(spawn.count) : 'Not specified'}</dd></div><div><dt>Spawn time</dt><dd>${spawnTime(spawn)}</dd></div></dl></div>`;
-    }).join('')}</div><p class="source-note">Spawn time = base delay + random delay. Server timing settings may vary.</p>` : '<p class="unavailable">No monster spawn data available for this map.</p>'}</section></div></div></article>`;
+      return `<div class="map-monster-row"${index >= mapSpawnPageSize ? ' hidden' : ''}><button type="button" class="drop-link map-monster-link" data-monster-id="${escape(monster.id)}"><span class="map-monster-sprite" aria-hidden="true">${art(monster, 'monster')}</span><span class="map-monster-info"><strong>${escape(clean(monster.name))}${monsterRank(monster)}</strong><span class="id">#${escape(monster.id)}</span><span class="map-monster-stats">HP: ${s.Hp != null ? number(s.Hp) : 'Not specified'} · Level: ${s.Level != null ? number(s.Level) : 'Not specified'}</span></span></button><dl class="map-spawn-values"><div><dt>Spawn count</dt><dd>${spawn.count != null ? number(spawn.count) : 'Not specified'}</dd></div><div><dt>Spawn time</dt><dd>${spawnTime(spawn)}</dd></div></dl></div>`;
+    }).join('')}</div>${record.spawns.length > mapSpawnPageSize ? `<button type="button" class="page-button show-more-map-monsters" data-show-more-map-monsters aria-controls="${escape(monsterListId)}" aria-label="Click to Show more details: monsters on ${escape(record.name)}">Click to Show more details</button>` : ''}<p class="source-note">Spawn time = base delay + random delay. Server timing settings may vary.</p>` : '<p class="unavailable">No monster spawn data available for this map.</p>'}</section>${mapNpcColumn(record)}</div></div></article>`;
   }
   const enabledKeys = object => Object.entries(object || {}).filter(([,value]) => value === true).map(([key]) => key.replaceAll('_',' ')).join(', ');
   function drops(list,title) {
@@ -417,8 +491,28 @@
     const tag = garment ? 'garment-viewer' : 'headgear-viewer';
     return `<${tag} view-id="${Number.isSafeInteger(view) ? view : 0}" item-name="${escape(clean(record.name))}"></${tag}>`;
   }
+  function npcResult(record) {
+    const headingId = `npc-name-${safeDomId(record.id)}`;
+    const spriteId = npcSpriteIdNumber(record);
+    const idLabel = spriteId != null ? `Sprite #${spriteId}` : `Sprite: ${record.npcid}`;
+    const spriteNameDisplay = record.spriteName || (typeof record.npcid === 'string' ? record.npcid : null);
+    const mapLink = record.location
+      ? `<a class="drop-link" data-map-name="${escape(record.location)}" href="${escape(routeURL({ kind: 'map', query: record.location }))}"><code>${escape(record.location)}</code></a>`
+      : '<span class="unavailable">Not specified</span>';
+    const coords = record.x != null && record.y != null ? `${record.x}, ${record.y}` : 'Not specified';
+    const facing = npcFacingLabel(record.facing);
+    const warpCmd = record.location && record.x != null && record.y != null ? `@warp ${record.location} ${record.x} ${record.y}` : null;
+    const overviewHtml = `<dl class="stats"><div class="stat"><dt>Location</dt><dd>${mapLink}</dd></div><div class="stat"><dt>Coordinates</dt><dd>${escape(coords)}</dd></div>${facing ? `<div class="stat"><dt>Facing</dt><dd>${escape(facing)}</dd></div>` : ''}<div class="stat"><dt>NPC ID/Sprite ID</dt><dd>${escape(spriteId != null ? String(spriteId) : String(record.npcid ?? '—'))}</dd></div></dl>`;
+    const detailItems = [
+      ['Script name', record.scriptName || record.name, true],
+      ['Sprite name', spriteNameDisplay || 'Not mapped', Boolean(spriteNameDisplay)]
+    ];
+    const detailsGrid = `<dl class="stats">${detailItems.map(([label, value, isCode]) => `<div class="stat"><dt>${escape(label)}</dt><dd>${isCode ? `<code>${escape(value)}</code>` : `<span class="unavailable">${escape(value)}</span>`}</dd></div>`).join('')}</dl>`;
+    return `<article class="result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 class="npc-name" id="${escape(headingId)}">${escape(clean(record.name))}</h3>${record.scriptName ? `<div class="aegis-name">${escape(record.scriptName)}</div>` : ''}<span class="id">${escape(idLabel)}</span></div><span class="badge">${escape(npcTypeLabel(record.type))}</span></header><div class="result-body"><figure class="collection"><figcaption>NPC sprite</figcaption><div class="collection-image">${art(record, 'npc', true)}</div></figure><div class="description"><p class="description-label">NPC OVERVIEW</p>${overviewHtml}<div class="other-details"><section class="details-box" aria-label="Other details for ${escape(clean(record.name))}"><h4>Other details</h4>${detailsGrid}${warpCmd ? `<div class="detail-notes"><p><strong>Warp command:</strong> <code class="npc-code">${escape(warpCmd)}</code></p></div>` : ''}<p class="source-note source-reference">Source: ${escape((record.sources || []).join(', ') || 'Local database')}</p></section></div></div></div></div></article>`;
+  }
   function detailedResult(record) {
     if (state.kind === 'map') return mapResult(record);
+    if (state.kind === 'npc') return npcResult(record);
     const s = record.server || {};
     const slots = s.Slots ?? record.client?.slotCount;
     return `<article class="result" aria-labelledby="name-${record.id}"><div class="result-card"><header class="result-header">${state.kind === 'item' ? `<div class="item-icon">${art(record,state.kind)}</div>` : ''}<div class="result-heading"><h3 class="${state.kind === 'item' ? 'item-name' : 'monster-name'}" id="name-${record.id}">${escape(clean(record.name))}${state.kind === 'item' && slots > 0 ? ` <span class="slots">[${slots}]</span>` : ''}</h3>${record.aegisName ? `<div class="aegis-name">${escape(record.aegisName)}</div>` : ''}<span class="id">#${record.id}</span></div><span class="badge">${escape(state.kind === 'item' ? s.Type || 'Unspecified' : s.Race || 'Monster')}</span></header><div class="result-body"><figure class="collection"><figcaption>${state.kind === 'item' ? record.cardBmp ? 'Card illustration' : 'Collection image' : 'Monster sprite'}</figcaption><div class="collection-image">${art(record,state.kind,true)}</div>${equipmentPreview(record)}</figure><div class="description">${description(record,state.kind)}${details(record,state.kind)}</div></div></div></article>`;
@@ -426,12 +520,20 @@
   function compactResult(record) {
     const s = record.server || {};
     const slots = s.Slots ?? record.client?.slotCount;
+    const npcSpriteId = state.kind === 'npc' ? npcSpriteIdNumber(record) : null;
     const facts = state.kind === 'map'
-      ? [record.monsterCount ? `${number(record.monsterCount)} monster types` : 'No spawn data']
+      ? [record.monsterCount ? `${number(record.monsterCount)} monster types` : 'No spawn data', record.npcCount ? `${number(record.npcCount)} NPC${record.npcCount === 1 ? '' : 's'}` : 'No NPCs']
+      : state.kind === 'npc'
+      ? [record.location ? `${record.location} (${record.x}, ${record.y})` : '', record.spriteName || (typeof record.npcid === 'string' ? record.npcid : ''), npcTypeLabel(record.type)]
       : state.kind === 'monster'
       ? [s.Level != null ? `Lv. ${number(s.Level)}` : '', s.Race, s.Element ? `${s.Element} ${s.ElementLevel ?? ''}`.trim() : '']
       : [s.SubType || s.Type || 'Unspecified', s.EquipLevelMin != null ? `Lv. ${number(s.EquipLevelMin)}+` : '', s.Weight != null ? `Weight ${number(s.Weight / 10)}` : ''];
-    return `<details class="compact-result" data-record-id="${escape(record.id)}"><summary class="compact-summary"><span class="compact-icon" aria-hidden="true">${art(record, state.kind)}</span><span class="compact-title"><span class="compact-name">${escape(clean(record.name))}${state.kind === 'item' && slots > 0 ? ` <span class="slots">[${escape(slots)}]</span>` : ''}</span><span class="compact-meta">${state.kind === 'map' ? 'Map' : `#${escape(record.id)}`}${record.aegisName ? ` · ${escape(record.aegisName)}` : ''}</span></span><span class="compact-facts">${facts.filter(Boolean).map(fact => `<span>${escape(fact)}</span>`).join('')}</span><span class="compact-disclosure" aria-hidden="true"><span class="compact-open-label">Details</span><span class="compact-close-label">Close</span><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></span></summary><div class="compact-details"></div></details>`;
+    const meta = state.kind === 'map'
+      ? 'Map'
+      : state.kind === 'npc'
+      ? `${npcSpriteId != null ? `Sprite #${npcSpriteId}` : `Sprite: ${record.npcid}`}${record.scriptName ? ` · ${record.scriptName}` : ''}`
+      : `#${record.id}${record.aegisName ? ` · ${record.aegisName}` : ''}`;
+    return `<details class="compact-result" data-record-id="${escape(record.id)}"><summary class="compact-summary"><span class="compact-icon" aria-hidden="true">${art(record, state.kind)}</span><span class="compact-title"><span class="compact-name">${escape(clean(record.name))}${state.kind === 'item' && slots > 0 ? ` <span class="slots">[${escape(slots)}]</span>` : ''}</span><span class="compact-meta">${escape(meta)}</span></span><span class="compact-facts">${facts.filter(Boolean).map(fact => `<span>${escape(fact)}</span>`).join('')}</span><span class="compact-disclosure" aria-hidden="true"><span class="compact-open-label">Details</span><span class="compact-close-label">Close</span><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></span></summary><div class="compact-details"></div></details>`;
   }
   function fillCompactDetails(row) {
     const body = row.querySelector('.compact-details');
@@ -449,8 +551,14 @@
     $('#results').setAttribute('aria-busy','false');
     $('#results').classList.toggle('compact-results', state.view === 'compact' && rows.length > 0);
     document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === state.view)));
-    $('#results-title').textContent = state.query ? `Results for “${state.query}”` : state.category ? `${state.category} ${state.kind}s` : `All ${state.kind}s`;
-    $('#result-summary').textContent = matches.length ? `${number(start+1)}–${number(start+rows.length)} of ${number(matches.length)} ${state.kind}${matches.length === 1 ? '' : 's'}` : `0 ${state.kind}s found`;
+    $('#results-title').textContent = state.query
+      ? `Results for “${state.query}”`
+      : state.category
+      ? (state.kind === 'npc' ? `NPCs in ${state.category}` : `${state.category} ${kindLabel(state.kind, true)}`)
+      : `All ${kindLabel(state.kind, true)}`;
+    $('#result-summary').textContent = matches.length
+      ? `${number(start+1)}–${number(start+rows.length)} of ${number(matches.length)} ${kindLabel(state.kind, matches.length !== 1)}`
+      : `0 ${kindLabel(state.kind, true)} found`;
     if (!rows.length) {
       $('#results').innerHTML = '<div class="empty-state"><h3>No discoveries this time.</h3><p>Try another name or ID, or clear your filters.</p><button class="primary" type="button" id="clear-empty">Clear search</button></div>';
       $('#clear-empty').onclick = reset;
@@ -494,7 +602,7 @@
     tab.onkeydown=event=>{
       if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
       event.preventDefault();
-      const kinds = ['item', 'monster', 'map'];
+      const kinds = ['item', 'monster', 'map', 'npc'];
       const kind=event.key==='Home' ? kinds[0] : event.key==='End' ? kinds[kinds.length - 1] : kinds[(kinds.indexOf(state.kind) + (event.key === 'ArrowRight' ? 1 : -1) + kinds.length) % kinds.length];
       $(`#${kind}-tab`).focus(); activate(kind);
     };
@@ -539,26 +647,30 @@
       $('#search').focus({preventScroll:true});
       return;
     }
-    const showMore = event.target.closest('[data-show-more-drops], [data-show-more-maps]');
+    const showMore = event.target.closest('[data-show-more-drops], [data-show-more-maps], [data-show-more-map-monsters], [data-show-more-npcs]');
     if (showMore) {
       const list = document.getElementById(showMore.getAttribute('aria-controls'));
-      const batchSize = showMore.hasAttribute('data-show-more-maps') ? mapSpawnPageSize : dropSourcePageSize;
-      const hiddenRows = [...list.querySelectorAll('.drop-row[hidden], .map-spawn-row[hidden]')];
+      const batchSize = showMore.hasAttribute('data-show-more-maps') || showMore.hasAttribute('data-show-more-map-monsters')
+        ? mapSpawnPageSize
+        : showMore.hasAttribute('data-show-more-npcs')
+        ? mapNpcPageSize
+        : dropSourcePageSize;
+      const hiddenRows = [...list.querySelectorAll('.drop-row[hidden], .map-spawn-row[hidden], .map-monster-row[hidden], .map-npc-row[hidden]')];
       hiddenRows.slice(0, batchSize).forEach(row => { row.hidden = false; });
       hiddenRows[0]?.querySelector('button, a')?.focus({preventScroll:true});
       if (hiddenRows.length <= batchSize) showMore.remove();
       saveView();
       return;
     }
-    const button=event.target.closest('[data-aegis], [data-monster-id]'); if(!button || button.disabled) return;
-    const kind=button.dataset.monsterId != null ? 'monster' : 'item';
+    const button=event.target.closest('[data-aegis], [data-monster-id], [data-npc-id]'); if(!button || button.disabled) return;
+    const kind=button.dataset.npcId != null ? 'npc' : button.dataset.monsterId != null ? 'monster' : 'item';
     button.disabled=true;
     try {
       const db=await loadDatabase(kind);
-      const record=kind === 'monster' ? db.data[button.dataset.monsterId] : db.byAegis.get(button.dataset.aegis);
-      if(record) {$('#search').value=String(record.id);await activate(kind);$('.tabs').scrollIntoView({block:'start'});$('#search').focus({preventScroll:true});}
-      else button.textContent=`${kind === 'monster' ? 'Monster' : 'Item'} not found in this database`;
-    } catch {button.textContent=`Could not load ${kind}. Try again.`;} finally {button.disabled=false;}
+      const record=kind === 'npc' ? db.data[button.dataset.npcId] : kind === 'monster' ? db.data[button.dataset.monsterId] : db.byAegis.get(button.dataset.aegis);
+      if(record) {$('#search').value=kind === 'npc' ? (record.scriptName || record.name) : String(record.id);await activate(kind);$('.tabs').scrollIntoView({block:'start'});$('#search').focus({preventScroll:true});}
+      else button.textContent=`${kind === 'npc' ? 'NPC' : kind === 'monster' ? 'Monster' : 'Item'} not found in this database`;
+    } catch {button.textContent=`Could not load ${kindLabel(kind)}. Try again.`;} finally {button.disabled=false;}
   };
   window.addEventListener('popstate', () => restoreRoute());
   window.addEventListener('pagehide', saveView);
