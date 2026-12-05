@@ -22,8 +22,8 @@ The PHP server needs permission to create and write `search-app/lib/` to save ge
 
 | Path | Purpose |
 | --- | --- |
-| [`builder.php`](builder.php) | Data Builder: import source files, save tables, and download exports. |
-| [`grf.php`](grf.php) | GRF Extractor: extract artwork, convert monster sprites to GIFs, and prepare headgear preview assets. |
+| [`builder.php`](builder.php) | Data Builder: import source files (items, monsters, maps, and NPCs), save tables, and download exports. |
+| [`grf.php`](grf.php) | GRF Extractor: extract artwork, convert monster and NPC sprites to GIFs, and prepare headgear preview assets. |
 | [`sprites.php`](sprites.php) | Sprite Studio: preview extracted ACT/SPR pairs and export GIFs or a ZIP. |
 | [`search-app/index.html`](search-app/index.html) | Data Search: browse items, monsters, and maps, including headgear previews. |
 | [`index.php`](index.php) | Redirects to `builder.php` with HTTP status 302. |
@@ -46,6 +46,36 @@ Drag files or folders onto the source upload area, or use **Choose files** and *
 The **Upload checklist** updates as files are added, removed, or cleared. It shows selected and missing guide sources for items, monsters, and maps, with optional card illustrations and spawn files labeled separately. Warnings apply to the data sets you selected; partial builds remain available. Filename checks accept case differences, `.yaml` databases, and readable `.lua` client mappings. File contents are validated during the build, and missing-upload reminders are included in the import report and its ZIP copy. A map BMP selection is accepted as an alternative to `mapnametable.txt`.
 
 Spawn folder detection uses the selected files' relative paths and accepts both `npc/re/mobs/` and `npc/re/mob/`, including directly selected `mobs/` or `mob/` folders. The checklist shows how many spawn TXT files were selected; that count does not prove the entire folder is present. Individually selected spawn TXT files without folder paths are recognized after parsing. **`scripts_monsters.conf` is optional and never uploads referenced files automatically.** Select the actual spawn files too. With the config, the import report lists missing references, even when no spawn files were selected. Without it, all selected spawn files are used.
+
+### Files or folders for `npc-data.js`
+
+Use **Choose folder** (or drag and drop) to select your server's `npc/` folder, a subfolder such as `npc/cities/` or `npc/re/`, or individual NPC script `.txt` files. Click **Build data tables**, then **Download npc-data.js**. No item, monster, or map databases are required, and you can combine NPC scripts with other sources in one build.
+
+The parser reads top-level placed `script` (including `script(CLOAKED)` / `script(DISABLED)` / `script(HIDDEN)`), `duplicate(...)`, `shop`, `cashshop`, `itemshop`, `pointshop`, `marketshop`, and `barter` declarations. Pre-Renewal (`pre-re/`), floating (`-`) scripts, functions, mapflags, warps, empty `#`-only hidden names, and invisible dummy sprites (`-1`, `FAKE_NPC`, `45`, `WARPNPC`, `139`, `HIDDEN_WARP_NPC`, `32767`, `INVISIBLE`) are skipped.
+
+The output is a `const npcDATA` object keyed by `<location>:<x>,<y>:<scriptName>`. Each entry contains `id`, `name` (display name without `#` or `::` suffixes), `scriptName`, `location` (lowercase map code), `x`, `y`, `facing` (when present), `npcid`, `type`, and `sources`:
+
+```js
+const npcDATA = {
+  "alberta:97,51:Fabian": {
+    "id": "alberta:97,51:Fabian",
+    "name": "Fabian",
+    "scriptName": "Fabian",
+    "location": "alberta",
+    "x": 97,
+    "y": 51,
+    "facing": 0,
+    "npcid": 84,
+    "type": "script",
+    "spriteId": 84,
+    "spriteName": "4_M_02",
+    "gif": "4_m_02.gif",
+    "sources": ["cities/alberta.txt", "NPCIdentity.lub", "jobName.lub"]
+  }
+};
+```
+
+For constant sprite names such as `1_M_03` or `4W_SAILOR`, `gif` falls back to the lowercase constant name (for example, `1_m_03.gif`). Add decompiled `npcidentity.lub` and `jobname.lub` to resolve numeric NPC sprite IDs (such as `84`) into `spriteId`, `spriteName`, and `gif` filenames matching the `npc/` GIFs exported by GRF Extractor.
 
 ### File or folder for `map-data.js`
 
@@ -108,7 +138,7 @@ Upload the files containing the actual item tables. A Lua loader that only calls
 3. Leave encoding on **Auto** initially. Check reported legacy fallbacks and adjust an individual file's encoding if its text or filenames look wrong.
 4. Click **Build data tables**. With direct saving enabled in **Settings** (the default), each populated table automatically replaces its matching file in `search-app/lib/` after a successful build. When disabled, no tables are written to that folder; use the download buttons. Empty tables leave installed files untouched. Include all sources needed for each table; saving replaces a whole table rather than merging it with the installed version.
 5. Review the import report for parsing warnings and save results. Once all three tables are installed, open or refresh `search-app/index.html`. The PHP server needs write access to `search-app/lib/`. Each file is validated and staged before replacement; a failed save is reported and downloads remain available. Saves are limited to 128 MB of JSON per table. The save endpoint attempts to raise a lower PHP memory limit to 512 MB for validation.
-6. **Download monster-data.js**, **Download item-data.js**, **Download map-data.js**, and **Download tables as ZIP** remain available for backups or another website. The ZIP includes each nonempty table and the import report.
+6. **Download monster-data.js**, **Download item-data.js**, **Download map-data.js**, **Download npc-data.js**, and **Download tables as ZIP** remain available for backups or another website. The ZIP includes each nonempty table and the import report.
 
 ## GRF Extractor — `grf.php`
 
@@ -116,7 +146,7 @@ Upload the files containing the actual item tables. A Lua loader that only calls
 2. Choose the monster animation, size, speed, and background.
 3. Click **Download as ZIP** or **Extract to folder**.
 
-Export categories: `cardbmp/`, `collection/`, `item/`, `map/`, `monster/<sprite_name>.gif`, and `sprite/`. One export processes all available categories; the files produced depend on the archive's contents and validation results. Monster conversion requires matching ACT/SPR pairs. The `sprite/` row counts mapped Novice/headgear/garment ACT/SPR pairs (two files per pair); validation updates the count after export. When preview extraction succeeds, both ZIP and folder exports include `sprite/base/`, `sprite/headgear/`, `sprite/garment/`, `sprite/manifest.json`, and `sprite/extraction-report.json`. These raw sprites retain their animation data for the viewer; monster GIF settings do not alter them.
+Export categories: `cardbmp/`, `collection/`, `item/`, `map/`, `monster/<sprite_name>.gif`, `npc/<sprite_name>.gif`, and `sprite/`. Uncheck any folder you want to skip before exporting. One export processes all selected categories; the files produced depend on the archive's contents and validation results. Monster and NPC conversion requires matching ACT/SPR pairs (`data/sprite/몬스터/` and `data/sprite/npc/`). The `sprite/` row counts mapped Novice/headgear/garment ACT/SPR pairs (two files per pair); validation updates the count after export. When preview extraction succeeds, both ZIP and folder exports include `sprite/base/`, `sprite/headgear/`, `sprite/garment/`, `sprite/manifest.json`, and `sprite/extraction-report.json`. These raw sprites retain their animation data for the viewer; GIF settings do not alter them.
 
 ZIP exports preserve original filenames and support large archives through ZIP64. Folder extraction records adjusted filenames in `filename-map.json`. Review the export report and keep the page open until completion.
 
@@ -131,6 +161,7 @@ Extract the downloaded ZIP, or use the folder created by **Extract to folder**. 
 | `item/` | `search-app/img/item/` |
 | `map/` | `search-app/img/map/` |
 | `monster/` | `search-app/img/monster/` |
+| `npc/` | `search-app/img/npc/` |
 | `sprite/` | `search-app/img/sprite/` (existing `img/sprites/` installations also work) |
 
 Copy the exported `sprite/` folder directly into the search app's `img/` folder. The viewer also supports existing `img/sprites/` installations, which take priority for each available preview category when both catalogs exist. Each folder contains `manifest.json`, `extraction-report.json`, `base/`, `headgear/`, and `garment/`; do not add an extra nested `sprite/` level. The root `sprite-manifest.json` describes monster GIF exports and is separate from the headgear viewer's catalog.
@@ -205,6 +236,7 @@ This is filename encoding conversion, not English translation. **Auto** uses Win
 - **Legacy TXT:** `item_db*.txt` with 22 columns and `mob_db*.txt` with 57 columns.
 - **Map names:** `mapnametable.txt` records in `map.rsw#Display name#` format, exported as `mapDATA` in `map-data.js`.
 - **Map BMPs:** `<mapcode>.bmp` images in `map/` (or selected individually), indexed by filename into `map-data.js`.
+- **NPC scripts:** rAthena NPC `.txt` files or folders (excluding `pre-re/`), exported as `npcDATA` in `npc-data.js`.
 - **Limits:** 64 MB per source file and 256 MB per build.
 
 The GRF headgear extractor has separate support for the accessory mapping tables described below.
@@ -238,7 +270,7 @@ Serve the app over HTTP(S), including localhost. The entire `search-app/` folder
 ### Use the exported artwork
 
 - **Item icons:** GRF extractor preserves client texture filenames and formats in `item/`. Mapping those to ID-named PNGs, if required by your website, is a separate step.
-- **Monster animations:** the exports contain `monster/<sprite_name>.gif` and `sprite-manifest.json`. Use the mapped `gif` field in your monster data to connect artwork to records.
+- **Monster & NPC animations:** the exports contain `monster/<sprite_name>.gif`, `npc/<sprite_name>.gif`, and `sprite-manifest.json`. Use the mapped `gif` field in your monster or NPC data to connect artwork to records.
 - Preserve the manifest's `file`, `name`, `action`, and dimensions when using it in your destination website.
 
 ## Troubleshooting
