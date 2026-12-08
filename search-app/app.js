@@ -503,18 +503,87 @@
     if (server.Modes?.Mvp === true || monster.id === 1873) return ' (Boss Monster)';
     return '';
   }
+  function mapPinPosition(x, y, width, height) {
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return null;
+    const maxDim = Math.max(width, height);
+    const left = Math.max(0, Math.min(100, ((x + (maxDim - width) / 2) / maxDim) * 100));
+    const top = Math.max(0, Math.min(100, (1 - (y + (maxDim - height) / 2) / maxDim) * 100));
+    return { left, top };
+  }
+  let activeMapPinLink = null;
+  function hideMapNpcPin(preview) {
+    if (!preview) return;
+    const pin = preview.querySelector('.map-npc-pin');
+    const status = preview.querySelector('.map-pin-status');
+    if (pin) { pin.hidden = true; pin.classList.remove('is-active'); }
+    if (status) { status.textContent = ''; status.classList.remove('is-unavailable'); status.hidden = true; }
+    if (activeMapPinLink && preview.closest('.map-result-body')?.contains(activeMapPinLink)) {
+      activeMapPinLink = null;
+    }
+  }
+  function hideAllMapNpcPins() {
+    activeMapPinLink = null;
+    document.querySelectorAll('.map-preview').forEach(hideMapNpcPin);
+  }
+  function showMapNpcPin(link) {
+    const body = link.closest('.map-result-body');
+    const preview = body?.querySelector('.map-preview');
+    const stage = preview?.querySelector('.map-stage');
+    const pin = stage?.querySelector('.map-npc-pin');
+    const status = preview?.querySelector('.map-pin-status');
+    if (!preview || !stage || !pin) return;
+    if (activeMapPinLink && activeMapPinLink.closest('.map-result-body') !== body) {
+      hideMapNpcPin(activeMapPinLink.closest('.map-result-body')?.querySelector('.map-preview'));
+    }
+    const x = Number(link.dataset.npcX);
+    const y = Number(link.dataset.npcY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { hideMapNpcPin(preview); return; }
+    activeMapPinLink = link;
+    const width = Number(preview.dataset.mapWidth);
+    const height = Number(preview.dataset.mapHeight);
+    const name = link.dataset.npcName || '';
+    const hasImg = Boolean(stage.querySelector('img'));
+    const pos = hasImg ? mapPinPosition(x, y, width, height) : null;
+    if (pos) {
+      pin.style.left = `${pos.left}%`;
+      pin.style.top = `${pos.top}%`;
+      pin.hidden = false;
+      pin.classList.remove('is-active');
+      void pin.offsetWidth;
+      pin.classList.add('is-active');
+      if (status) {
+        status.textContent = `${name ? `${name} · ` : ''}(${x}, ${y})`;
+        status.classList.remove('is-unavailable');
+        status.hidden = false;
+      }
+    } else {
+      pin.hidden = true;
+      pin.classList.remove('is-active');
+      if (status) {
+        status.textContent = hasImg
+          ? `(${x}, ${y}) — rebuild map-data.js with map_cache.dat or .gat for map pin`
+          : `${name ? `${name} · ` : ''}(${x}, ${y})`;
+        status.classList.toggle('is-unavailable', hasImg);
+        status.hidden = false;
+      }
+    }
+  }
   function mapNpcColumn(record) {
     const npcs = record.npcs || [];
     const listId = `map-npc-rows-${safeDomId(record.id)}`;
     return `<section class="map-npcs" aria-label="NPCs on ${escape(record.name)}"><h4>NPCs</h4>${npcs.length ? `<div class="map-npc-list" id="${escape(listId)}">${npcs.map((npc, index) => {
       const npcIdDisplay = npcSpriteIdNumber(npc) ?? npc.npcid;
-      return `<div class="map-npc-row"${index >= mapNpcPageSize ? ' hidden' : ''}><button type="button" class="drop-link map-npc-link" data-npc-id="${escape(npc.id)}"><span class="map-npc-sprite" aria-hidden="true">${art(npc, 'npc')}</span><span class="map-npc-info"><span class="map-npc-title"><strong>${escape(clean(npc.name))}</strong>${npc.scriptName ? `<span class="map-npc-script">${escape(npc.scriptName)}</span>` : ''}</span><span class="id">#${escape(String(npcIdDisplay ?? '—'))}</span><span class="map-npc-coords">${escape(npc.x)}, ${escape(npc.y)}</span></span></button></div>`;
+      const hasCoords = npc.x != null && npc.y != null && Number.isFinite(Number(npc.x)) && Number.isFinite(Number(npc.y));
+      const coordAttrs = hasCoords ? ` data-npc-x="${escape(npc.x)}" data-npc-y="${escape(npc.y)}" data-npc-name="${escape(clean(npc.name))}"` : '';
+      return `<div class="map-npc-row"${index >= mapNpcPageSize ? ' hidden' : ''}><button type="button" class="drop-link map-npc-link" data-npc-id="${escape(npc.id)}"${coordAttrs}><span class="map-npc-sprite" aria-hidden="true">${art(npc, 'npc')}</span><span class="map-npc-info"><span class="map-npc-title"><strong>${escape(clean(npc.name))}</strong>${npc.scriptName ? `<span class="map-npc-script">${escape(npc.scriptName)}</span>` : ''}</span><span class="id">#${escape(String(npcIdDisplay ?? '—'))}</span><span class="map-npc-coords">${escape(npc.x)}, ${escape(npc.y)}</span></span></button></div>`;
     }).join('')}</div>${npcs.length > mapNpcPageSize ? `<button type="button" class="page-button show-more-npcs" data-show-more-npcs aria-controls="${escape(listId)}" aria-label="Click to Show more details: NPCs on ${escape(record.name)}">Click to Show more details</button>` : ''}` : '<p class="unavailable">No NPC data available for this map.</p>'}</section>`;
   }
   function mapResult(record) {
     const headingId = `map-name-${safeDomId(record.id)}`;
     const monsterListId = `map-monster-rows-${safeDomId(record.id)}`;
-    return `<article class="result map-result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 id="${escape(headingId)}">${escape(record.name)}</h3><span class="id">Map</span></div><div class="map-badges"><span class="badge">${number(record.monsterCount)} monster${record.monsterCount === 1 ? '' : 's'}</span><span class="badge">${number(record.npcCount || 0)} NPC${record.npcCount === 1 ? '' : 's'}</span></div></header><div class="map-result-body"><figure class="map-preview"><div class="map-image">${art(record, 'map', true)}</div><figcaption>${escape(record.name)}</figcaption></figure><section class="map-monsters" aria-label="Monsters on ${escape(record.name)}"><h4>Monster spawns</h4>${record.spawns.length ? `<div class="map-monster-list" id="${escape(monsterListId)}">${record.spawns.map((spawn, index) => {
+    const hasDims = Number.isFinite(Number(record.width)) && Number(record.width) > 0 && Number.isFinite(Number(record.height)) && Number(record.height) > 0;
+    const dimAttrs = hasDims ? ` data-map-width="${escape(record.width)}" data-map-height="${escape(record.height)}"` : '';
+    return `<article class="result map-result" aria-labelledby="${escape(headingId)}"><div class="result-card"><header class="result-header"><div class="result-heading"><h3 id="${escape(headingId)}">${escape(record.name)}</h3><span class="id">Map</span></div><div class="map-badges"><span class="badge">${number(record.monsterCount)} monster${record.monsterCount === 1 ? '' : 's'}</span><span class="badge">${number(record.npcCount || 0)} NPC${record.npcCount === 1 ? '' : 's'}</span></div></header><div class="map-result-body"><figure class="map-preview"${dimAttrs}><div class="map-image"><span class="map-stage">${art(record, 'map', true)}<span class="map-npc-pin" hidden aria-hidden="true"><span class="map-npc-cross"></span></span></span></div><figcaption><span class="map-caption-name">${escape(record.name)}</span><span class="map-pin-status" hidden></span></figcaption></figure><section class="map-monsters" aria-label="Monsters on ${escape(record.name)}"><h4>Monster spawns</h4>${record.spawns.length ? `<div class="map-monster-list" id="${escape(monsterListId)}">${record.spawns.map((spawn, index) => {
       const monster = spawn.monster;
       const s = monster.server || {};
       return `<div class="map-monster-row"${index >= mapSpawnPageSize ? ' hidden' : ''}><button type="button" class="drop-link map-monster-link" data-monster-id="${escape(monster.id)}"><span class="map-monster-sprite" aria-hidden="true">${art(monster, 'monster')}</span><span class="map-monster-info"><strong>${escape(clean(monster.name))}${monsterRank(monster)}</strong><span class="id">#${escape(monster.id)}</span><span class="map-monster-stats">HP: ${s.Hp != null ? number(s.Hp) : 'Not specified'} · Level: ${s.Level != null ? number(s.Level) : 'Not specified'}</span></span></button><dl class="map-spawn-values"><div><dt>Spawn count</dt><dd>${spawn.count != null ? number(spawn.count) : 'Not specified'}</dd></div><div><dt>Spawn time</dt><dd>${spawnTime(spawn)}</dd></div></dl></div>`;
@@ -698,6 +767,22 @@
     event.preventDefault();
     if (event.target.reportValidity()) goToPage(event.target.elements.page.valueAsNumber);
   };
+  $('#results').addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const link = event.target.closest('.map-npc-link');
+    if (!link || (event.relatedTarget && link.contains(event.relatedTarget))) return;
+    showMapNpcPin(link);
+  });
+  $('#results').addEventListener('pointerout', event => {
+    const link = event.target.closest('.map-npc-link');
+    if (!link || (event.relatedTarget && link.contains(event.relatedTarget))) return;
+    const nextLink = event.relatedTarget?.closest?.('.map-npc-link');
+    if (nextLink && nextLink.closest('.map-result-body') === link.closest('.map-result-body')) return;
+    hideMapNpcPin(link.closest('.map-result-body')?.querySelector('.map-preview'));
+  });
+  $('#results').addEventListener('mouseleave', hideAllMapNpcPins);
+  document.documentElement.addEventListener('mouseleave', hideAllMapNpcPins);
+  window.addEventListener('blur', hideAllMapNpcPins);
   $('#results').onclick=async event=>{
     const copyButton = event.target.closest('[data-copy-text]');
     if (copyButton) {
@@ -760,6 +845,7 @@
   window.addEventListener('pagehide', saveView);
   // Keep the departing entry's scroll position without overwriting the target on Back.
   window.addEventListener('scroll', () => {
+    if (activeMapPinLink && !activeMapPinLink.matches(':hover')) hideAllMapNpcPins();
     clearTimeout(scrollTimer);
     if (viewReady) scrollTimer = setTimeout(saveView, 150);
   }, { passive: true });

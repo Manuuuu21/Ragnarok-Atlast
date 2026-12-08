@@ -4,10 +4,19 @@ headgear-viewer h4, garment-viewer h4 { margin: 0 0 10px; color: #536b87; font-s
 .sprite-stage canvas { display: block; max-width: 100%; max-height: 190px; object-fit: contain; image-rendering: pixelated; }
 .sprite-status { padding: 16px; font-size: 11px; line-height: 1.6; color: var(--muted); }
 .sprite-settings { display: flex; gap: 6px; margin-top: 10px; }
-.sprite-settings select { min-width: 0; width: 50%; padding: 6px 2px 6px 5px; font-size: 11px; }
+.sprite-settings select { min-width: 0; width: 50%; max-width: none; padding: 6px 2px 6px 5px; font-size: 11px; }
 .sprite-controls { display: flex; gap: 6px; margin-top: 7px; }
 .sprite-controls button { min-height: 30px; border: 1px solid #d6e0ec; border-radius: 4px; background: white; color: var(--blue); font-size: 16px; flex: 1; }
 .sprite-controls button:hover:not(:disabled) { background: #edf3fa; }
 .sprite-controls .sprite-play { flex: 2; font-size: 10px; }
 .sprite-direction { margin: 6px 0 0; font-size: 10px; color: var(--muted); }
-@media (max-width: 540px) { headgear-viewer, garment-viewer { max-width: 220px; margin: 18px auto 0; } }
+@media (max-width: 540px) {
+  headgear-viewer, garment-viewer { max-width: 260px; width: 100%; margin: 16px auto 0; padding-top: 14px; }
+  .sprite-stage { height: 180px; }
+  .sprite-stage canvas { max-height: 170px; }
+  .sprite-settings { gap: 8px; }
+  .sprite-settings select { min-height: 36px; font-size: 12px; padding: 6px 8px; }
+  .sprite-controls { gap: 8px; }
+  .sprite-controls button { min-height: 36px; }
+  .sprite-controls .sprite-play { font-size: 12px; }
+}
