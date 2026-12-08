@@ -1,4 +1,4 @@
-import { isMapNameTable, isMapBitmap } from './map-data.js?v=maps-4';
+import { isMapNameTable, isMapBitmap, isMapCache, isMapGat, isMapSizesJson } from './map-data.js?v=maps-6';
 import { isExcludedFolderTxt } from './npc-data.js?v=npc-1';
 
 const normalize = path => String(path).replace(/\\/g, '/');
@@ -18,6 +18,9 @@ export function acceptsSourceFile(file, folder = false) {
   const path = normalize(file.webkitRelativePath || file.name);
   if (/(?:^|\/)pre-re(?:\/|$)/i.test(path)) return false;
   if (isMapBitmap(path, folder)) return true;
+  if (isMapCache(path)) return true;
+  if (isMapGat(path)) return true;
+  if (isMapSizesJson(path)) return true;
   if (isMapNameTable(path)) return true;
   if (isSpawnConfig(path)) return true;
   if (!/\.(lua|lub|ya?ml|txt)$/i.test(file.name)) return false;

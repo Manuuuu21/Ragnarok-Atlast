@@ -1,4 +1,4 @@
-import { tableJSON } from './data-core.js?v=npc-1';
+import { tableJSON } from './data-core.js?v=maps-6';
 
 // Save separately so large item exports do not duplicate all three tables in
 // one request. Report each result, including any partial success.

@@ -1,15 +1,25 @@
-import { parseDatabase, buildTables, isCardIllustrationTable } from './data-core.js?v=npc-1';
-import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=npc-1';
-import { isMapBitmap, parseMapBitmap } from './map-data.js?v=maps-4';
+import { parseDatabase, buildTables, isCardIllustrationTable } from './data-core.js?v=maps-6';
+import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=maps-6';
+import { isMapBitmap, isMapCache, isMapGat, parseMapBitmap, parseMapCache, parseMapGat } from './map-data.js?v=maps-6';
 import { decodeSource } from './text-decoder.js';
 self.onmessage = async ({data}) => {
   const parsed = [], errors = [], decoding = [];
   for (let i = 0; i < data.files.length; i++) {
     const file = data.files[i], name = data.filePaths?.[i] || file.webkitRelativePath || file.name;
     try {
-      if (file.size > 64*1024*1024) throw new Error('File exceeds 64 MB.');
       if (isMapBitmap(name)) {
         parsed.push({ ...parseMapBitmap(name), name });
+        self.postMessage({type:'progress',done:i+1,total:data.files.length});
+        continue;
+      }
+      if (isMapGat(name)) {
+        parsed.push({ ...parseMapGat(name, await file.slice(0, 14).arrayBuffer()), name });
+        self.postMessage({type:'progress',done:i+1,total:data.files.length});
+        continue;
+      }
+      if (file.size > 64*1024*1024) throw new Error('File exceeds 64 MB.');
+      if (isMapCache(name)) {
+        parsed.push({ ...parseMapCache(await file.arrayBuffer()), name });
         self.postMessage({type:'progress',done:i+1,total:data.files.length});
         continue;
       }

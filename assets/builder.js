@@ -1,9 +1,9 @@
-import { javascriptTable, isCardIllustrationTable } from './data-core.js?v=npc-1';
-import { saveTables } from './save-tables.js?v=npc-1';
+import { javascriptTable, isCardIllustrationTable } from './data-core.js?v=maps-6';
+import { saveTables } from './save-tables.js?v=maps-6';
 import { isDirectSaveEnabled } from './settings.js?v=direct-save-1';
-import { acceptsSourceFile, isNpcScriptFile } from './monster-spawns.js?v=npc-1';
-import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=npc-1';
-import { isMapNameTable, isMapBitmap } from './map-data.js?v=maps-4';
+import { acceptsSourceFile, isNpcScriptFile } from './monster-spawns.js?v=maps-6';
+import { inspectUploads, missingUploadWarnings } from './upload-checklist.js?v=maps-6';
+import { isMapNameTable, isMapBitmap, isMapCache, isMapGat, isMapSizesJson } from './map-data.js?v=maps-6';
 import { download } from './shared.js';
 import { textEncodings } from './text-decoder.js';
 import { collectDroppedSources } from './source-drop.js?v=drop-1';
@@ -53,7 +53,7 @@ function renderUploadChecklist() {
     const list = $('<ul>').appendTo(section);
     for (const source of group.sources) {
       let state = group.active ? (source.optional ? 'Optional — not selected' : 'Missing') : 'Not selected';
-      if (source.present) state = source.alternativeCount ? `Alternative selected (${source.alternativeCount} BMP${source.alternativeCount === 1 ? '' : 's'})` : source.id === 'spawns' ? `${source.count} spawn TXT file${source.count === 1 ? '' : 's'} selected` : source.id === 'npcScripts' ? `${source.count} NPC script TXT file${source.count === 1 ? '' : 's'} selected` : 'Selected';
+      if (source.present) state = source.alternativeCount ? `Alternative selected (${source.alternativeCount} BMP${source.alternativeCount === 1 ? '' : 's'})` : source.id === 'spawns' ? `${source.count} spawn TXT file${source.count === 1 ? '' : 's'} selected` : source.id === 'npcScripts' ? `${source.count} NPC script TXT file${source.count === 1 ? '' : 's'} selected` : source.id === 'mapSizes' ? `${source.count} map dimension source${source.count === 1 ? '' : 's'} selected` : 'Selected';
       const row = $('<li>').toggleClass('is-selected',source.present).toggleClass('is-missing',group.active && !source.present).appendTo(list);
       $('<div>').addClass('checklist-file').append($('<code>').text(source.label), $('<span>').addClass('checklist-state').text(state)).appendTo(row);
       $('<small>').text(`${source.optional ? 'Optional. ' : ''}${source.help}`).appendTo(row);
@@ -66,19 +66,29 @@ function renderFiles() {
   files.forEach((file,i)=>{
     const path = fileKey(file);
     const bitmap = isMapBitmap(path);
+    const mapCache = isMapCache(path);
+    const mapGat = isMapGat(path);
+    const mapSizes = isMapSizesJson(path);
+    const binaryMapSource = bitmap || mapCache || mapGat;
     const note = bitmap
       ? ' · Map BMP · filename only'
-      : isMapNameTable(path)
-        ? ' · Map codes'
-        : isCardIllustrationTable(path)
-          ? ' · Auto keeps legacy Western filenames'
-          : isNpcScriptFile({ name: file.name, webkitRelativePath: path })
-            ? ' · NPC script'
-            : '';
+      : mapCache
+        ? ' · Map cache · map dimensions'
+        : mapGat
+          ? ' · Map GAT · dimensions only'
+          : mapSizes
+            ? ' · Map dimensions'
+            : isMapNameTable(path)
+              ? ' · Map codes'
+              : isCardIllustrationTable(path)
+                ? ' · Auto keeps legacy Western filenames'
+                : isNpcScriptFile({ name: file.name, webkitRelativePath: path })
+                  ? ' · NPC script'
+                  : '';
     const row = $('<li>').addClass('source-row');
     $('<span>').addClass('muted').text(String(i+1).padStart(2,'0')).appendTo(row);
     $('<span>').addClass('file-name').text(path).append($('<small>').text(`${(file.size/1024).toFixed(1)} KB${note}`)).appendTo(row);
-    if (!bitmap) {
+    if (!binaryMapSource) {
       const encoding = $('<select>').addClass('file-encoding').attr('aria-label',`Encoding for ${path}`).append($('<option>').val('').text('Use default'));
       for (const [value,label] of textEncodings) encoding.append($('<option>').val(value).text(label));
       encoding.val(fileEncodings.get(path) || '').on('change',()=>{fileEncodings.set(path,encoding.val());invalidate();renderUploadChecklist();}).appendTo(row);
@@ -91,6 +101,21 @@ function renderFiles() {
   $('#file-count').text(`${files.length} file${files.length === 1 ? '' : 's'} selected`); $('#build').prop('disabled',!files.length);
   renderUploadChecklist();
 }
+function uniqueSourcePath(map, file, path) {
+  if (!map.has(path) || !isMapCache(path)) return path;
+  const existing = map.get(path);
+  // Keep distinct map_cache.dat files added separately with the same bare filename.
+  if (existing && existing.size === file.size && existing.lastModified === file.lastModified) return path;
+  const match = path.match(/^(.*?)(\.dat)$/i);
+  const stem = match ? match[1] : path;
+  const ext = match ? match[2] : '';
+  for (let n = 2; ; n++) {
+    const candidate = `${stem} (${n})${ext}`;
+    if (!map.has(candidate)) return candidate;
+    const prev = map.get(candidate);
+    if (prev && prev.size === file.size && prev.lastModified === file.lastModified) return candidate;
+  }
+}
 function addSources(selected) {
   const incoming = selected.filter(({ file, path, folder }) => acceptsSourceFile({ name: file.name, webkitRelativePath: path }, folder));
   const excluded = selected.length - incoming.length;
@@ -99,7 +124,11 @@ function addSources(selected) {
   if (!incoming.length) return;
   invalidate();
   const map = new Map(files.map(file => [fileKey(file), file]));
-  for (const { file, path } of incoming) { droppedPaths.set(file, path); map.set(path, file); }
+  for (const { file, path } of incoming) {
+    const key = uniqueSourcePath(map, file, path);
+    droppedPaths.set(file, key);
+    map.set(key, file);
+  }
   files = Array.from(map.values()).sort((a,b)=>Number(/(?:^|[\\/])import(?:[\\/]|$)/i.test(fileKey(a)))-Number(/(?:^|[\\/])import(?:[\\/]|$)/i.test(fileKey(b))));
   $('#build-status').text(`Review the file order, then build.${excluded ? ` ${excluded} unrelated or Pre-Renewal files excluded.` : ''}`);
   renderFiles();
@@ -164,9 +193,13 @@ function busy(value) {
 }
 $('#build').on('click',()=>{
   invalidate();
-  if(files.reduce((sum,file)=>sum+file.size,0)>256*1024*1024){$('#build-status').text('Select less than 256 MB of source files per build.');return;}
+  const readSize = file => {
+    const path = fileKey(file);
+    return isMapBitmap(path) ? 0 : isMapGat(path) ? Math.min(file.size, 14) : file.size;
+  };
+  if(files.reduce((sum,file)=>sum+readSize(file),0)>256*1024*1024){$('#build-status').text('Select less than 256 MB of source files per build.');return;}
   busy(true); $('#import-report').removeClass('error').empty().text('Reading your files…');$('#build-status').text('Building data tables…');
-  worker?.terminate(); worker = new Worker('assets/data-worker.js?v=npc-1',{type:'module'});
+  worker?.terminate(); worker = new Worker('assets/data-worker.js?v=maps-6',{type:'module'});
   worker.onmessage = async ({data})=>{
     if (data.type === 'progress') { $('#build-status').text(`Reading ${data.done} of ${data.total} files…`); return; }
     worker.terminate(); worker=null;

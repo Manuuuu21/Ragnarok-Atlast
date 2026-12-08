@@ -1,5 +1,6 @@
-import { OUTPUT_FOLDERS, openGrf, grfCategory, planGrfExport, readGrfEntry } from './grf-core.js?v=6';
-import { headgearEntry, planHeadgearSprites, extractHeadgearSprites } from './headgear-extraction.js?v=7';
+import { OUTPUT_FOLDERS, openGrf, grfCategory, planGrfExport, readGrfEntry, readGrfEntryPrefix } from './grf-core.js?v=7';
+import { headgearEntry, planHeadgearSprites, extractHeadgearSprites } from './headgear-extraction.js?v=8';
+import { parseMapGatHeader } from './map-data.js?v=maps-6';
 import { parseSpr, parseAct } from './formats.js';
 import { encodeGif } from './renderer.js';
 
@@ -93,6 +94,22 @@ self.onmessage = async ({ data }) => {
         if (await save(entry.output, bytes)) counts[entry.folder]++;
         done++;
       }
+      let mapSizeCount = 0;
+      if (selected.has('map') && plan.mapGats?.length) {
+        const mapSizes = Object.create(null);
+        for (let i = 0; i < plan.mapGats.length; i++) {
+          const entry = plan.mapGats[i];
+          if (i % 25 === 0) self.postMessage({ type: 'progress', done, total: exportTotal, message: `Reading map dimensions (${i + 1}/${plan.mapGats.length})` });
+          try {
+            const header = await readGrfEntryPrefix(archive, entry, 14);
+            mapSizes[entry.mapId] = parseMapGatHeader(header, entry.mapId);
+            mapSizeCount++;
+          } catch (error) { problems.push(`${entry.path}: ${error.message}`); }
+        }
+        if (mapSizeCount) {
+          await save('map/map-sizes.json', new TextEncoder().encode(JSON.stringify(mapSizes, null, 2)));
+        }
+      }
       for (const pair of pairs) {
         let result, index;
         try {
@@ -107,7 +124,7 @@ self.onmessage = async ({ data }) => {
         done++;
       }
       const successful = Object.values(counts).reduce((a, b) => a + b, 0);
-      const report = [`Archive: ${archive.file.name}`, `GRF version: ${archive.version === 0x300 ? '3.0 (Event Horizon)' : '2.0'}`, `Filename encoding: ${archive.encoding}`, ...Object.entries(counts).filter(([folder]) => selected.has(folder)).map(([folder, count]) => `${folder}/: ${count} exported`), '', ...problems];
+      const report = [`Archive: ${archive.file.name}`, `GRF version: ${archive.version === 0x300 ? '3.0 (Event Horizon)' : '2.0'}`, `Filename encoding: ${archive.encoding}`, ...Object.entries(counts).filter(([folder]) => selected.has(folder)).map(([folder, count]) => `${folder}/: ${count} exported`), ...(mapSizeCount ? [`map/map-sizes.json: ${mapSizeCount} map dimensions exported`] : []), '', ...problems];
       if (!problems.length) report.push('All selected resources exported successfully.');
       if (pairs.length) await emitFile('sprite-manifest.json', new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
       await emitFile('export-report.txt', new TextEncoder().encode(report.join('\n')));

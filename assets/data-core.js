@@ -2,8 +2,8 @@ import { load, JSON_SCHEMA } from './vendor/js-yaml.js';
 import { parseItemInfo } from './lua.js?v=monster-mapping-3';
 import { legacyLuaFields } from './lua-legacy.js';
 import { monsterMappingKind, parseMonsterMapping, resolveMonsterMappings, resolveNpcMappings } from './monster-mapping.js?v=npc-1';
-import { isSpawnConfig, isSpawnPath, parseSpawnConfig, parseMonsterSpawns, attachMonsterSpawns } from './monster-spawns.js?v=npc-1';
-import { isMapNameTable, parseMapNames, buildMapTable } from './map-data.js?v=maps-4';
+import { isSpawnConfig, isSpawnPath, parseSpawnConfig, parseMonsterSpawns, attachMonsterSpawns } from './monster-spawns.js?v=maps-6';
+import { isMapNameTable, isMapSizesJson, parseMapNames, parseMapSizesJson, buildMapTable } from './map-data.js?v=maps-6';
 import { hasMonsterSpawnLines, parseNpcScripts, buildNpcTable } from './npc-data.js?v=npc-1';
 
 const dangerous = new Set(['__proto__','prototype','constructor']);
@@ -25,6 +25,7 @@ function clean(value, seen = new Set(), depth = 0, budget = { n:0 }) {
 }
 export function parseDatabase(text, filename) {
   if (isMapNameTable(filename)) return parseMapNames(text);
+  if (isMapSizesJson(filename)) return parseMapSizesJson(text);
   if (isSpawnConfig(filename)) return parseSpawnConfig(text);
   const mappingKind = monsterMappingKind(filename);
   if (mappingKind) return parseMonsterMapping(text, mappingKind);

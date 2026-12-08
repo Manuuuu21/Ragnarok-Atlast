@@ -64,6 +64,12 @@ export function grfCategory(path) {
   if (lower[1] === 'sprite' && lower[2] === 'npc' && parts.length > 3 && /\.(act|spr)$/i.test(path)) {
     return { kind: 'sprite', folder: 'npc' };
   }
+  if (parts.length === 2 && /^[\w@-]+\.gat$/i.test(parts[1])) {
+    const mapId = parts[1].slice(0, -4).toLowerCase();
+    if (!['__proto__', 'prototype', 'constructor'].includes(mapId)) {
+      return { kind: 'mapGat', folder: 'map', mapId };
+    }
+  }
   return null;
 }
 
@@ -127,8 +133,37 @@ export async function readGrfEntry(archive, entry) {
   return inflateGrf(bytes.subarray(0, entry.compressedSize), entry.size, GRF_LIMITS.asset);
 }
 
+export async function readGrfEntryPrefix(archive, entry, prefixBytes) {
+  if (!Number.isInteger(prefixBytes) || prefixBytes <= 0) return new Uint8Array(0);
+  if (entry.flags === 0x80 || (entry.flags & 2)) {
+    return (await readGrfEntry(archive, entry)).subarray(0, prefixBytes);
+  }
+  const sliceLen = Math.min(entry.alignedSize, Math.max(256, Math.ceil(Math.min(entry.compressedSize, 4096) / 8) * 8));
+  const bytes = await read(archive.file, entry.offset, sliceLen);
+  if (entry.flags & 4) decodeHeader(bytes, bytes.length);
+  const compressed = bytes.subarray(0, Math.min(bytes.length, entry.compressedSize));
+  const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+  const out = new Uint8Array(prefixBytes);
+  let filled = 0;
+  try {
+    while (filled < prefixBytes) {
+      const result = await reader.read();
+      if (result.done) break;
+      const take = Math.min(result.value.length, prefixBytes - filled);
+      out.set(result.value.subarray(0, take), filled);
+      filled += take;
+    }
+    await reader.cancel().catch(() => {});
+  } catch {
+    await reader.cancel().catch(() => {});
+    if (filled < prefixBytes) return (await readGrfEntry(archive, entry)).subarray(0, prefixBytes);
+  } finally { reader.releaseLock(); }
+  if (filled < prefixBytes) return (await readGrfEntry(archive, entry)).subarray(0, prefixBytes);
+  return out;
+}
+
 export function planGrfExport(archive) {
-  const textures = [], groups = new Map(), problems = [...archive.problems], outputs = new Map();
+  const textures = [], groups = new Map(), mapGatMap = new Map(), problems = [...archive.problems], outputs = new Map();
   const counts = Object.fromEntries(OUTPUT_FOLDERS.map(folder => [folder, 0]));
   function reserve(output, source) {
     const key = output.normalize('NFC').toLowerCase();
@@ -138,6 +173,8 @@ export function planGrfExport(archive) {
   for (const entry of archive.entries) {
     if (entry.kind === 'texture') {
       if (reserve(entry.output, entry.path)) { textures.push(entry); counts[entry.folder]++; }
+    } else if (entry.kind === 'mapGat') {
+      mapGatMap.set(entry.mapId, entry);
     } else if (entry.kind === 'sprite') {
       const match = entry.path.match(/^(.*)\.(act|spr)$/i), key = match[1].normalize('NFC').toLowerCase(), ext = match[2].toLowerCase();
       if (!groups.has(key)) groups.set(key, { path: match[1], name: match[1].split('/').pop(), folder: entry.folder });
@@ -152,5 +189,6 @@ export function planGrfExport(archive) {
     else if (!pair.act || !pair.spr) problems.push(`${pair.path}: missing .${pair.act ? 'spr' : 'act'}; skipped.`);
     else if (reserve(`${pair.folder}/${pair.name}.gif`, pair.path)) { pairs.push({ ...pair, output: `${pair.folder}/${pair.name}.gif` }); counts[pair.folder]++; }
   }
-  return { textures, pairs, problems, counts, total: textures.length + pairs.length };
+  const mapGats = [...mapGatMap.values()].sort((a, b) => a.mapId.localeCompare(b.mapId));
+  return { textures, pairs, mapGats, problems, counts, total: textures.length + pairs.length };
 }

@@ -1,5 +1,5 @@
-import { acceptsSourceFile, isSpawnPath, isSpawnConfig, isNpcScriptFile } from './monster-spawns.js?v=npc-1';
-import { isMapBitmap } from './map-data.js?v=maps-4';
+import { acceptsSourceFile, isSpawnPath, isSpawnConfig, isNpcScriptFile } from './monster-spawns.js?v=maps-6';
+import { isMapBitmap, isMapCache, isMapGat, isMapSizesJson } from './map-data.js?v=maps-6';
 
 const groups = [
   { id: 'items', output: 'item-data.js', kinds: ['items', 'client', 'cardArt'], sources: [
@@ -16,7 +16,8 @@ const groups = [
     { id: 'spawns', label: 'npc/re/mobs/ (or mob/) — spawn TXT files', optional: true, help: 'Choose folder for spawn maps and quantities. A file count cannot confirm that the entire folder was selected.' }
   ] },
   { id: 'maps', output: 'map-data.js', kinds: ['maps'], sources: [
-    { id: 'mapNames', label: 'mapnametable.txt', pattern: /^mapnametable\.txt$/i, help: 'Extract from data.grf. A map/ BMP folder or individual map BMPs can also build this table.' }
+    { id: 'mapNames', label: 'mapnametable.txt', pattern: /^mapnametable\.txt$/i, help: 'Extract from data.grf. A map/ BMP folder or individual map BMPs can also build this table.' },
+    { id: 'mapSizes', label: 'map_cache*.dat (or .gat / map-sizes.json)', optional: true, help: 'rAthena: db/map_cache.dat (multiple files supported; later files override earlier ones), client .gat files, or GRF Extractor map/map-sizes.json — map width and height for NPC coordinate markers.' }
   ] },
   { id: 'npcs', output: 'npc-data.js', kinds: ['npcs'], sources: [
     { id: 'npcScripts', label: 'npc/ — NPC script TXT files', help: 'Choose an NPC folder (such as npc/, npc/cities/, or npc/re/) or individual script TXT files. Pre-Renewal (pre-re/) files are excluded.' },
@@ -45,13 +46,16 @@ export function inspectUploads(files, parsed = []) {
     }
   }
   const bitmapCount = sources.filter(file => isMapBitmap(file.path)).length;
+  const mapSizeCount = sources.filter(file => isMapCache(file.path) || isMapGat(file.path) || isMapSizesJson(file.path)).length;
   return groups.map(group => {
     const rows = group.sources.map(source => {
       const count = source.id === 'spawns'
         ? spawnPaths.size
         : source.id === 'npcScripts'
           ? npcScriptPaths.size
-          : sources.filter(file => source.pattern.test(file.basename)).length;
+          : source.id === 'mapSizes'
+            ? mapSizeCount
+            : sources.filter(file => source.pattern.test(file.basename)).length;
       const alternativeCount = source.id === 'mapNames' && !count ? bitmapCount : 0;
       return { id: source.id, label: source.label, help: source.help, optional: !!source.optional, count, alternativeCount, present: count > 0 || alternativeCount > 0 };
     });
@@ -76,9 +80,11 @@ export function missingUploadWarnings(checklist) {
     if (optional.length) {
       const reason = group.id === 'items'
         ? 'card illustration filenames'
-        : group.id === 'npcs'
-          ? 'client sprite mappings for numeric NPC IDs'
-          : 'spawn maps and quantities';
+        : group.id === 'maps'
+          ? 'map dimensions for NPC coordinate markers'
+          : group.id === 'npcs'
+            ? 'client sprite mappings for numeric NPC IDs'
+            : 'spawn maps and quantities';
       warnings.push(`Upload checklist for ${group.output}: optional sources not selected: ${optional.map(source => source.label).join(', ')}. Add them if you need ${reason}.`);
     }
     return warnings;

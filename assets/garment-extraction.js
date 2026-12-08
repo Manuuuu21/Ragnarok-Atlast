@@ -1,7 +1,7 @@
 import { legacyLuaText } from './lua-legacy.js';
 import { parseLuaTable } from './lua.js?v=garments-1';
 import { readAccessoryLub } from './accessory-lub.js?v=garments-1';
-import { readGrfEntry } from './grf-core.js?v=6';
+import { readGrfEntry } from './grf-core.js?v=7';
 
 const tables = ['SPRITE_ROBE_IDs', 'RobeNameTable', 'RobeNameTable_Eng', 'RobeTopLayer'];
 const prefix = legacyLuaText('data/sprite/로브/');

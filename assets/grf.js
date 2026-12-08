@@ -1,4 +1,4 @@
-import { OUTPUT_FOLDERS } from './grf-core.js?v=6';
+import { OUTPUT_FOLDERS } from './grf-core.js?v=7';
 import { ZipExport } from './zip-export.js?v=2';
 import { FolderExport } from './folder-export.js?v=2';
 import { openZipDestination } from './zip-destination.js';
@@ -59,7 +59,7 @@ $('#grf-file').on('change', function () {
   for (const folder of OUTPUT_FOLDERS) $(`#grf-count-${folder}`).text('—');
   report([]); status('Reading GRF file table…');
   $('#grf-preview-summary').text('Checking headgear and costume garment preview assets…');
-  const activeWorker = worker = new Worker('assets/grf-worker.js?v=10', { type: 'module' });
+  const activeWorker = worker = new Worker('assets/grf-worker.js?v=12', { type: 'module' });
   activeWorker.onerror = event => { if (worker === activeWorker) stop(event.message || 'GRF worker failed.'); };
   activeWorker.onmessage = async ({ data }) => {
     if (worker !== activeWorker) return;
